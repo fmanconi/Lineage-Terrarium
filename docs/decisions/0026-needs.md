@@ -1,7 +1,7 @@
 # 0026 — Needs: thirst beside hunger, as an extension that is off by default
 
-- **Status**: accepted in part: steps 2 and 3 built (2026-11-11); the genes, memory, groups
-  and fights are still proposals
+- **Status**: accepted in part: steps 2 and 3 built (2026-11-11), step 4 (the genes) built
+  (2026-11-12); memory, groups and fights are still proposals
 - **Date**: 2026-11-11
 
 ## Context
@@ -60,3 +60,44 @@ Decided while building it (numbers in `docs/design/needs.md` §13):
 6. The defaults (rest at energy 0.55, water 0.5, still below 0.5) are the point, of those
    tried, that met N2 and N5 in every seed and N3 in most. N1 is not met (0.14, 0.16, 0.26
    against 0.25). The bands were not moved.
+
+## Step 4 (the four genes and their costs), 2026-11-11
+
+Decided while building it (numbers in `docs/design/needs.md` §14):
+
+1. **Still no schema bump.** The step-3 note expected one for the genome; it is not needed
+   and would change every save of a world with the needs off. The genome is 14 genes wide
+   with the needs off and 18 with them on (`genome.gene_count`); the fauna state carries
+   `gene_count` only with the needs on, and a save without it is read as 14 genes. Genomes
+   are then fitted to the world's width (`genome.fit_width`): the four genes are added at
+   0.5 or dropped. Species rows take the width of the population's genomes, read from
+   their size. With the needs off nothing new is saved and no draw is added: the state hash
+   is HEAD's (v13 fixture + 3 days; a new world after 400 and after 520 days).
+2. **Every needs gene acts as d = 2 × (gene − 0.5)**: at 0.5 the body is exactly step 3's,
+   so "neutral" is the founders' centre and what an old save reads. Each end gains one way
+   and pays another (WATER_ECONOMY: drain against speed and breeding pace; RESERVE: water
+   and energy store against speed and resting burn).
+3. **RANGE and GREGARIOUS are cost alone** until step 5 gives them memory and groups: a
+   small brain upkeep (`cost_range`, `cost_gregarious`, 0.03, centred like the others so a
+   gene below 0.5 burns a little less). Selection is expected to push them down slowly;
+   step 5 is where they earn their keep. The crowding cost of the spec (§4) is left to
+   step 5: without a drive to seek its kind a gregarious creature is no more crowded.
+4. **The genetic distance** (mating and species) counts WATER_ECONOMY and RESERVE, the
+   signs of a water strategy, and not RANGE nor GREGARIOUS, which do nothing yet. It is
+   the mean over the 16 genes counted, so a body gene's difference weighs 14/16 of what it
+   did and species are a little coarser in a world with the needs on. Names come from the
+   14 body genes only.
+5. **Founders** draw the four genes per species as 0.5 + N(0, `founder_gene_spread`), from
+   the fauna stream (the stream the genes already use; no new stream), then spread round
+   it as every gene does.
+6. **The wire** names the four genes after the body genes and carries `needs_config` only
+   with the needs on; the renderer's port computes the same bodies (13 needs-on specimens
+   in `phenotypes.json`, the 15 old ones unchanged) and draws looks from the body genes.
+7. **Measured, 3 years × 3 seeds** (needs §14): no gene goes to 0 or 1 (the costs are not
+   lopsided); N2 and N5 pass, N3 1 of 3, N1 0 of 3, N4 0 of 3 (1 species pairwise ≥ 0.3
+   apart in every seed). A control with the genes inert spreads species further apart by
+   drift alone, and stronger costs widen the spread only a little: on an island whose
+   water is the same everywhere and never fails, the costs select toward one middle value.
+   The defaults are the milder point; the bands were not moved. N4 is to be judged after
+   memory (step 5) and droughts (step 6), on 20 seeds and against the inert control: a
+   proposal for the owner.
