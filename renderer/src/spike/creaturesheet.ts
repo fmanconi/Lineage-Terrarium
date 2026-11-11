@@ -126,7 +126,7 @@ function phenotypeTable(host: HTMLElement): void {
     let largest = 0;
     const expected = Object.entries(specimen.phenotype);
     for (const [name, value] of expected) {
-      const ported = body[camel(name) as keyof Phenotype];
+      const ported = body[camel(name) as keyof Phenotype] ?? Number.NaN;
       largest = Math.max(largest, Math.abs(ported - value) / Math.max(Math.abs(value), 1e-6));
     }
     worst = Math.max(worst, largest);

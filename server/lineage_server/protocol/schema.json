@@ -256,10 +256,17 @@
           "$ref": "#/$defs/Protocol"
         },
         "genes": {
-          "description": "Creature gene names, in genome order.",
+          "description": "Creature gene names, in genome order: the 14 body genes, and with the needs on (ADR 0026, step 4) the four needs genes after them.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "needs_config": {
+          "description": "Only in a world with the needs on (ADR 0026, step 4): the [needs] config keys the phenotype function reads for the needs genes (lineage_sim.fauna.phenotype.NEEDS_CONFIG_KEYS). Absent with the needs off, when genomes have the 14 body genes only.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
           }
         },
         "phenotype_config": {

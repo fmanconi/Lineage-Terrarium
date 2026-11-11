@@ -12,7 +12,7 @@
  * places only. The one place that would show is rounding to whole leg pairs and young,
  * so those are rounded as NumPy does: from the 32-bit product, halves to even.
  */
-import { Gene, type Genome } from "./genome";
+import { Gene, NEEDS_GENE_NEUTRAL, NeedsGene, type Genome } from "./genome";
 
 /** The `[fauna]` keys `phenotype` reads (`CONFIG_KEYS` in the sim). */
 export const PHENOTYPE_CONFIG_KEYS = [
@@ -80,6 +80,41 @@ export function parsePhenotypeConfig(raw: unknown): PhenotypeConfig {
   return out as PhenotypeConfig;
 }
 
+/** The `[needs]` keys `phenotype` reads with the needs on (`NEEDS_CONFIG_KEYS` in the sim). */
+export const NEEDS_PHENOTYPE_CONFIG_KEYS = [
+  "water_per_mass",
+  "economy_saving",
+  "economy_slowdown",
+  "economy_breed_delay",
+  "reserve_gain",
+  "reserve_slowdown",
+  "reserve_burn",
+  "cost_range",
+  "cost_gregarious",
+] as const;
+
+/** The sim's `[needs]` config as the phenotype reads it, in a world with the needs on. */
+export type NeedsPhenotypeConfig = Readonly<
+  Record<(typeof NEEDS_PHENOTYPE_CONFIG_KEYS)[number], number>
+>;
+
+/** Validate the needs' config that comes with a world whose needs are on. */
+export function parseNeedsPhenotypeConfig(raw: unknown): NeedsPhenotypeConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("needs phenotype config: not an object");
+  }
+  const document = raw as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  for (const key of NEEDS_PHENOTYPE_CONFIG_KEYS) {
+    const value = document[key];
+    if (typeof value !== "number") {
+      throw new Error(`needs phenotype config: bad or missing "${key}"`);
+    }
+    out[key] = value;
+  }
+  return out as NeedsPhenotypeConfig;
+}
+
 /** Derived body values of one creature, as the sim's `Phenotype` has them. */
 export interface Phenotype {
   mass: number;
@@ -109,6 +144,12 @@ export interface Phenotype {
   learningRate: number;
   exploration: number;
   social: number;
+  /** With the needs on only (ADR 0026): largest water reserve (water units). */
+  waterCapacity?: number;
+  /** With the needs on only: factor on the water it burns (WATER_ECONOMY). */
+  waterDrain?: number;
+  /** With the needs on only: factor on the rest between broods (WATER_ECONOMY). */
+  breedDelay?: number;
 }
 
 /** NumPy's `rint` of a 32-bit product: to the nearest whole number, halves to even. */
@@ -121,7 +162,16 @@ function rint32(value: number): number {
   return floor % 2 === 0 ? floor : floor + 1;
 }
 
-export function phenotype(cfg: PhenotypeConfig, genome: Genome): Phenotype {
+/**
+ * The body of `genome`. With `needs` (a world with the needs on) the needs' genes act too,
+ * read as neutral where the genome is short of them, and the needs' own values are given;
+ * without, they are ignored and those values left out, as in the sim's needs-off fixture.
+ */
+export function phenotype(
+  cfg: PhenotypeConfig,
+  genome: Genome,
+  needs?: NeedsPhenotypeConfig,
+): Phenotype {
   // The sim holds genes as 32-bit floats.
   const gene = (index: number): number => Math.fround(genome[index] ?? 0);
   const size = gene(Gene.SIZE);
@@ -170,15 +220,39 @@ export function phenotype(cfg: PhenotypeConfig, genome: Genome): Phenotype {
     cfg.cost_learning * learning;
   const lifespanH = 24 * cfg.lifespan_base * mass ** cfg.lifespan_mass_exponent;
 
+  // The needs' genes (the sim's `_needs_terms`): each acts as d = 2 × (gene − 0.5).
+  let slower = 1;
+  let extraUpkeep = 0;
+  let burn = 1;
+  let store = 1;
+  let needsValues: Pick<Phenotype, "waterCapacity" | "waterDrain" | "breedDelay"> = {};
+  if (needs !== undefined) {
+    const deviation = (index: number): number =>
+      2 * (Math.fround(genome[index] ?? NEEDS_GENE_NEUTRAL) - NEEDS_GENE_NEUTRAL);
+    const economy = deviation(NeedsGene.WATER_ECONOMY);
+    const reserve = deviation(NeedsGene.RESERVE);
+    slower = (1 - needs.economy_slowdown * economy) * (1 - needs.reserve_slowdown * reserve);
+    extraUpkeep =
+      needs.cost_range * deviation(NeedsGene.RANGE) +
+      needs.cost_gregarious * deviation(NeedsGene.GREGARIOUS);
+    burn = 1 + needs.reserve_burn * reserve;
+    store = 1 + needs.reserve_gain * reserve;
+    needsValues = {
+      waterCapacity: needs.water_per_mass * mass * store,
+      waterDrain: 1 - needs.economy_saving * economy,
+      breedDelay: 1 + needs.economy_breed_delay * economy,
+    };
+  }
+
   return {
     mass,
     limbPairs,
-    landSpeed,
-    swimSpeed,
+    landSpeed: landSpeed * slower,
+    swimSpeed: swimSpeed * slower,
     senseRange: cfg.sense_base + cfg.sense_gain * gene(Gene.SENSE),
-    basalBurn: cfg.basal_rate * scaled * upkeep,
+    basalBurn: cfg.basal_rate * scaled * (upkeep + extraUpkeep) * burn,
     moveCost: cfg.move_cost * scaled,
-    capacity: cfg.capacity_per_mass * mass,
+    capacity: cfg.capacity_per_mass * mass * store,
     grazeRate: cfg.graze_rate * scaled * (cfg.graze_jaw_floor + (1 - cfg.graze_jaw_floor) * jaw),
     plantEfficiency: (1 - diet) ** cfg.diet_exponent,
     meatEfficiency: diet ** cfg.meat_diet_exponent,
@@ -190,5 +264,6 @@ export function phenotype(cfg: PhenotypeConfig, genome: Genome): Phenotype {
     learningRate: cfg.learning_rate_max * learning,
     exploration: cfg.exploration_max * learns * gene(Gene.EXPLORATION),
     social: cfg.social_copy_max * learns * gene(Gene.SOCIAL),
+    ...needsValues,
   };
 }

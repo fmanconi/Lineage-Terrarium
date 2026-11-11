@@ -27,6 +27,23 @@ export type GeneName = keyof typeof Gene;
 export const GENE_NAMES = Object.keys(Gene) as readonly GeneName[];
 export const GENE_COUNT = GENE_NAMES.length;
 
+/**
+ * The needs' genes (ADR 0026, step 4), after the body genes: a genome has them only in a
+ * world with `[needs] enabled` (`NeedsGene` in the sim). At `NEEDS_GENE_NEUTRAL` each
+ * changes nothing.
+ */
+export const NeedsGene = {
+  WATER_ECONOMY: 14, // 0 drinks a lot … 1 frugal: slower, breeds slower
+  RESERVE: 15, // a larger store of water and fat: heavier, slower, a higher basal burn
+  RANGE: 16, // home range and memory of places: brain upkeep
+  GREGARIOUS: 17, // how strongly it seeks its own kind: its upkeep
+} as const;
+
+export type NeedsGeneName = keyof typeof NeedsGene;
+export const NEEDS_GENE_NAMES = Object.keys(NeedsGene) as readonly NeedsGeneName[];
+export const NEEDS_GENE_COUNT = GENE_COUNT + NEEDS_GENE_NAMES.length;
+export const NEEDS_GENE_NEUTRAL = 0.5;
+
 /** One value per gene, in `Gene` order. */
 export type Genome = readonly number[];
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ import numpy as np
 import pytest
 from lineage_server.protocol import SCHEMA_PATH, encode
 from lineage_sim.config import parse_config
+from lineage_sim.fauna.genome import NeedsGene
+from lineage_sim.fauna.phenotype import needs_phenotype_config
 from lineage_sim.flora import RARE_GENES, Cover
 from lineage_sim.state import io
 from lineage_sim.world import World
@@ -155,6 +158,24 @@ def test_creatures_send_their_genomes_once(world: World) -> None:
     again = encode.creatures_message(world, sent)
     assert again["born"] == []
     assert again["ids"] == first["ids"]
+
+
+def test_the_needs_genes_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, step 4: with the needs off the fauna message is as before; on, it names
+    the four needs genes after the body genes and carries their [needs] keys."""
+    off = encode.fauna_message(world)
+    assert "needs_config" not in off
+    assert len(off["genes"]) == 14
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    message = encode.fauna_message(on)
+    assert errors(message, SCHEMA) == []
+    assert message["genes"] == [*off["genes"], *(gene.name for gene in NeedsGene)]
+    assert message["needs_config"] == needs_phenotype_config(on_config.needs)
+    born = encode.creatures_message(on)["born"]
+    assert born
+    assert all(len(entry["genome"]) == len(message["genes"]) for entry in born)
 
 
 def test_messages_are_pure_functions_of_the_world(world: World) -> None:

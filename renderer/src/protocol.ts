@@ -138,9 +138,15 @@ export interface FaunaMessage {
   type: "fauna";
   protocol: Protocol;
   /**
-   * Creature gene names, in genome order.
+   * Creature gene names, in genome order: the 14 body genes, and with the needs on (ADR 0026, step 4) the four needs genes after them.
    */
   genes: string[];
+  /**
+   * Only in a world with the needs on (ADR 0026, step 4): the [needs] config keys the phenotype function reads for the needs genes (lineage_sim.fauna.phenotype.NEEDS_CONFIG_KEYS). Absent with the needs off, when genomes have the 14 body genes only.
+   */
+  needs_config?: {
+    [k: string]: number;
+  };
   /**
    * The [fauna] config keys the phenotype function reads (lineage_sim.fauna.phenotype.CONFIG_KEYS): numbers, and `learning` a boolean.
    */
