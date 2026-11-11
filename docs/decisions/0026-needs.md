@@ -1,6 +1,7 @@
 # 0026 — Needs: thirst beside hunger, as an extension that is off by default
 
-- **Status**: proposed
+- **Status**: accepted in part: steps 2 and 3 built (2026-11-11); the genes, memory, groups
+  and fights are still proposals
 - **Date**: 2026-11-11
 
 ## Context
@@ -34,3 +35,28 @@ around them.
 - M11's tuning does not hold with needs on: a new tuning round and a report are needed.
 - Climate events and the seasons mod come after, using the same mechanism.
 - Not decided: whether and when to turn it on for the running worlds.
+
+## Step 3 (thirst, the water senses, rest), 2026-11-11
+
+Decided while building it (numbers in `docs/design/needs.md` §13):
+
+1. **Saves without a schema bump.** The water reserve (`fauna.water`) and the thirst count
+   (`tally.thirst`) are written only with the needs on; `set_state` reads a save without
+   them as every reserve full. With the needs off nothing new is saved and no new draw is
+   made: the state hash is the one the code gave before (checked on the v13 fixture). The
+   genes of step 4 change the genome and will bump the schema.
+2. **The brain grows only with the needs on**: 22 senses off, 25 on; the layout of the
+   weights is read from their width. Brains of a save written off get the new senses with
+   zero weights when loaded on (`brain.widen`), as the phase asked; such a world's creatures
+   do not yet know to drink, and many will die of thirst before evolution teaches them.
+   Loaded off again, brains lose the senses (`brain.narrow`). Thirst is not a learned gain.
+3. **Water is sensed further than the sense range** (`water_sense_cells` 24) and the
+   thirsty that sense none search: without memory of places (§6) the first runs lost two
+   worlds of three to thirst far from water. A stand-in for memory, to shrink when it comes.
+4. **Meals carry water** in amounts that make thirst a pressure, not the main killer:
+   fresh plants about half a grazer's resting need, meat more than a hunter's.
+5. **Rest is broken by a sensed mate or threat**; otherwise the satiated stand still. The
+   first version stopped two ready mates six cells apart, against the phase's rule.
+6. The defaults (rest at energy 0.55, water 0.5, still below 0.5) are the point, of those
+   tried, that met N2 and N5 in every seed and N3 in most. N1 is not met (0.14, 0.16, 0.26
+   against 0.25). The bands were not moved.
