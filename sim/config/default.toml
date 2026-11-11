@@ -996,14 +996,18 @@ cost_range = 0.03
 cost_gregarious = 0.03
 # --- Drought (step 5) ---
 # Lakes are filled by the rain. Each hour without rain adds to a count of dry hours; each hour
-# of rain takes lake_refill_per_rain_hour of them away (a day of rain refills a week's loss in
-# 7 hours). After lake_dry_after_days of dry days a lake loses lake_dry_rate of its depth a
-# day (height units), at most lake_dry_max: a lake shallower than that dries, deeper ones
-# shrink from the shore. Read once a sim-day, on the terrain tick. Springs never dry.
+# of rain takes lake_refill_per_rain_hour of them away (240: an hour of rain gives back ten
+# dry days, so a spell of rain all but resets the count). After lake_dry_after_days of dry
+# days a lake loses lake_dry_rate of its depth a day (height units), at most lake_dry_max: a
+# lake shallower than lake_min_depth + that dries, deeper ones shrink from the shore. Read
+# once a sim-day, on the terrain tick. Springs never dry. Lakes stand 0.02-0.06 deep (median
+# 0.03-0.04, 3 islands at year 2): at most 0.03 leaves the deepest tenth to a quarter. With
+# 24 and 0.05 (2026-11-12) the count drifted up under the island's own rain (22 dry days on
+# one island at year 2) and a dry summer emptied every lake.
 lake_dry_after_days = 7.0
 lake_dry_rate = 0.002
-lake_dry_max = 0.05
-lake_refill_per_rain_hour = 24.0
+lake_dry_max = 0.03
+lake_refill_per_rain_hour = 240.0
 # --- Memory of places and travel (§6, step 5) ---
 # A creature remembers the fresh water it has seen: up to memory_slots_min (RANGE gene 0) …
 # memory_slots_max (RANGE 1) places, each kept while it is within memory_cells × (1 +

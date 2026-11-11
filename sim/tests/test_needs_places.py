@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from fauna_site import GRAZER, HUNTER, Site, with_gene
 from lineage_sim.config import Config, NeedsConfig
-from lineage_sim.events import CreaturesFought, Drought
+from lineage_sim.events import ChronicleEntry, CreaturesFought, Drought
 from lineage_sim.fauna.genome import Gene, NeedsGene
 from lineage_sim.fauna.population import Death
 from lineage_sim.species import find_groups
@@ -59,7 +59,8 @@ def test_a_creature_remembers_the_water_it_sees(config: Config, needs: NeedsConf
     known = places[~np.isnan(places[:, 0])]
     assert known.shape[0] == 1  # one place, however many of the pond's cells it saw
     x, y = known[0]
-    assert 10.0 <= x <= 15.0 and 17.0 <= y <= 22.0
+    assert 10.0 <= x <= 15.0
+    assert 17.0 <= y <= 22.0
 
 
 def test_a_thirsty_creature_travels_to_water_it_remembers(
@@ -127,6 +128,7 @@ def test_newborns_take_their_mothers_memory(config: Config, needs: NeedsConfig) 
 def test_a_long_drought_dries_a_shallow_lake_and_rain_fills_it(
     config: Config, needs: NeedsConfig
 ) -> None:
+    needs = replace(needs, lake_dry_max=0.04, lake_refill_per_rain_hour=24.0)
     site = Site(config, needs=needs, pond=POND)  # a pond 0.05 deep
     terrain = site.terrain
     assert terrain.lakes[POND].all()
@@ -137,7 +139,7 @@ def test_a_long_drought_dries_a_shallow_lake_and_rain_fills_it(
     terrain._read_drought()  # pyright: ignore[reportPrivateUsage]
     terrain._water = None  # pyright: ignore[reportPrivateUsage]
     assert terrain.dry_depth == pytest.approx(needs.lake_dry_max)
-    assert not terrain.lakes.any()  # 0.05 deep, needing 0.07: dry
+    assert not terrain.lakes.any()  # 0.05 deep, needing 0.06: dry
     terrain.note_weather(True, 48.0)  # two days of rain give back 48 days of dryness
     terrain._read_drought()  # pyright: ignore[reportPrivateUsage]
     terrain._water = None  # pyright: ignore[reportPrivateUsage]
@@ -264,9 +266,7 @@ def test_drinkers_crowding_a_source_share_it(config: Config, needs: NeedsConfig)
 # -- fights --
 
 
-def _rivals(
-    site: Site, a: tuple[float, ...], b: tuple[float, ...], **kw: float
-) -> tuple[int, int]:
+def _rivals(site: Site, a: tuple[float, ...], b: tuple[float, ...], **kw: float) -> tuple[int, int]:
     """Two hungry grazers of different species side by side on food."""
     first = site.add(a, [(30.0, 20.0)], energy_share=kw.get("energy_a", 0.4),
                      age_days=kw.get("age_a", 20.0))  # fmt: skip
@@ -291,7 +291,8 @@ def test_the_stronger_side_wins_and_both_pay(config: Config, needs: NeedsConfig)
     before = fauna.energy.copy()
     fights = _fight(site)
     assert len(fights) == 1
-    assert fights[0].winners == (strong,) and fights[0].losers == (weak,)
+    assert fights[0].winners == (strong,)
+    assert fights[0].losers == (weak,)
     assert fights[0].winner_strength > fights[0].loser_strength
     lost = before - fauna.energy
     capacity = fauna.body.capacity
@@ -387,11 +388,12 @@ def test_the_chronicle_tells_a_fight(config: Config) -> None:
     other = alive[1] if len(alive) > 1 else first
     fight = CreaturesFought(world.t_ms, 30.0, 30.0, (1, 2, 3), (4, 5, 6), first, other, 3.0, 2.0)
     told = world.witness([fight])
-    entries = [e for e in told if getattr(e, "kind", "") == "fight"]
+    entries = [e for e in told if isinstance(e, ChronicleEntry) and e.kind == "fight"]
     assert len(entries) == 1
     assert entries[0].importance == world.config.needs.fight_notable_importance
     # The same two species again within the gap: not told twice.
-    assert not [e for e in world.witness([fight]) if getattr(e, "kind", "") == "fight"]
+    again = world.witness([fight])
+    assert not [e for e in again if isinstance(e, ChronicleEntry) and e.kind == "fight"]
 
 
 # -- saves and N0 --

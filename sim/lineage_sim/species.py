@@ -21,6 +21,11 @@ Names are syllables read off the genome. A root species takes three syllables fr
 pairs of genes; a daughter keeps the first two syllables of its parent's name and adds
 one for the gene it diverged on most, so a lineage shares its stem. Names are unique
 within a world.
+
+Groups (needs step 5, only with ``[needs] enabled``): after each census the creatures of
+one species are clustered by distance (`find_groups`, as species are by genome) into groups
+whose ids persist, and the census hands species and groups to a population that lives in
+groups (`Herd`). Only the next free group id is saved here; the fauna keeps who is in which.
 """
 
 from __future__ import annotations
