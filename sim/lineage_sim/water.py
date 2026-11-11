@@ -88,6 +88,48 @@ def lakes(height: Grid, sea_level: float, min_depth: float, min_cells: int) -> M
     return keep[labels]
 
 
+_RING = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+
+
+def nearest_source(sources: Mask, max_cells: int) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+    """For every cell, the (row, column) of the nearest ``sources`` cell within ``max_cells``
+    (straight-line distance between cell centres), -1 where there is none so near.
+
+    Each source's claim spreads one ring of cells per pass and a cell keeps the nearest
+    claim it is offered (an approximate Euclidean feature transform: it can miss the true
+    nearest by a fraction of a cell, never by more). Vectorised over the grid; a map of
+    sources is read once per terrain tick, not once per creature."""
+    rows, columns = sources.shape
+    row_of, column_of = np.mgrid[0:rows, 0:columns].astype(np.int32)
+    near_r = np.where(sources, row_of, -1).astype(np.int32)
+    near_c = np.where(sources, column_of, -1).astype(np.int32)
+    best = np.where(sources, 0, np.iinfo(np.int32).max).astype(np.int64)
+    limit = max_cells * max_cells
+    for _ in range(max_cells + 1):
+        changed = False
+        for dr, dc in _RING:
+            # The claim of the neighbour at (r + dr, c + dc), offered to (r, c).
+            src_r = np.full((rows, columns), -1, dtype=np.int32)
+            src_c = np.full((rows, columns), -1, dtype=np.int32)
+            to_r = slice(max(0, -dr), rows - max(0, dr))
+            to_c = slice(max(0, -dc), columns - max(0, dc))
+            from_r = slice(max(0, dr), rows - max(0, -dr))
+            from_c = slice(max(0, dc), columns - max(0, -dc))
+            src_r[to_r, to_c] = near_r[from_r, from_c]
+            src_c[to_r, to_c] = near_c[from_r, from_c]
+            offered = src_r >= 0
+            d2 = (row_of - src_r).astype(np.int64) ** 2 + (column_of - src_c).astype(np.int64) ** 2
+            better = offered & (d2 < best) & (d2 <= limit)
+            if better.any():
+                changed = True
+                near_r = np.where(better, src_r, near_r)
+                near_c = np.where(better, src_c, near_c)
+                best = np.where(better, d2, best)
+        if not changed:
+            break
+    return near_r, near_c
+
+
 def springs(
     height: Grid, sea_level: float, noise: Grid, lake: Mask, low: float, high: float, spacing: int
 ) -> NDArray[np.int64]:

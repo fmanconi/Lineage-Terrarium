@@ -24,7 +24,7 @@ from numpy.typing import NDArray
 
 from lineage_sim import rare
 from lineage_sim.clock import MS_PER_DAY, Instant, Season
-from lineage_sim.config import FaunaConfig
+from lineage_sim.config import FaunaConfig, NeedsConfig
 from lineage_sim.events import (
     CraterFormed,
     CreaturesArrived,
@@ -100,6 +100,7 @@ class Death(IntEnum):
     KILLED = 2
     DROWNED = 3
     BURNT = 4  # caught in a burning cell on land (R4)
+    THIRST = 5  # its water ran out (needs, ADR 0026; only with [needs] enabled)
 
 
 @dataclass
@@ -115,19 +116,37 @@ class Tally:
     killed: int = 0
     drowned: int = 0
     burnt: int = 0
+    # Saved only with the needs on, so a world with them off keeps its state.
+    thirst: int = 0
 
     @property
     def deaths(self) -> int:
-        return self.starved + self.old_age + self.killed + self.drowned + self.burnt
+        return self.starved + self.old_age + self.killed + self.drowned + self.burnt + self.thirst
+
+
+# The food senses a satiated creature does not smell for (needs: it grazes where it stands).
+_FOOD_SMELLS = (brain.Sense.FOOD_X, brain.Sense.FOOD_Y, brain.Sense.LOW_X, brain.Sense.LOW_Y,
+                brain.Sense.WOODY_X, brain.Sense.WOODY_Y, brain.Sense.CARRION_X,
+                brain.Sense.CARRION_Y)  # fmt: skip
 
 
 class Fauna:
     """The fauna subsystem. Read the population through the properties."""
 
     def __init__(
-        self, cfg: FaunaConfig, terrain: Terrain, flora: Flora, fire: Wildfire | None = None
+        self,
+        cfg: FaunaConfig,
+        terrain: Terrain,
+        flora: Flora,
+        fire: Wildfire | None = None,
+        needs: NeedsConfig | None = None,
     ) -> None:
         self._cfg = cfg
+        # Needs beyond hunger (ADR 0026): None while [needs] is off, and then nothing below
+        # that belongs to them is computed, drawn or saved.
+        self._needs = needs if needs is not None and needs.enabled else None
+        self._water = np.zeros(0, dtype=np.float32)  # water reserve (water units)
+        self._resting: Flags = np.zeros(0, dtype=np.bool_)  # satiated this tick
         self._terrain = terrain
         self._flora = flora
         # Burning cells hurt the creatures in them (R4); none in a world without fire.
@@ -139,7 +158,8 @@ class Fauna:
         self._idle_h = np.zeros(0, dtype=np.float32)  # hours since its last brood
         self._heading = np.zeros(0, dtype=np.float32)  # direction it roams in, radians
         self._genes = np.zeros((0, GENE_COUNT), dtype=np.float32)
-        self._weights = np.zeros((0, brain.WEIGHT_COUNT), dtype=np.float32)
+        brain_width = brain.WEIGHT_COUNT if self._needs is None else brain.NEEDS_WEIGHT_COUNT
+        self._weights = np.zeros((0, brain_width), dtype=np.float32)
         self._slots = np.zeros(0, dtype=np.uint16)
         self._ids = np.zeros(0, dtype=np.int64)
         self._origin = np.zeros(0, dtype=np.int32)  # row of _ancestors it descends from
@@ -223,6 +243,29 @@ class Fauna:
     @property
     def energy(self) -> Values:
         return self._energy
+
+    @property
+    def needs(self) -> NeedsConfig | None:
+        """The needs' settings, None while they are off."""
+        return self._needs
+
+    @property
+    def water(self) -> Values:
+        """Water reserve of each creature (water units); empty while the needs are off."""
+        return self._water
+
+    @property
+    def water_capacity(self) -> Values:
+        """Largest water reserve of each creature (0 while the needs are off)."""
+        per_mass = 0.0 if self._needs is None else self._needs.water_per_mass
+        return (np.float32(per_mass) * self._body.mass).astype(np.float32)
+
+    @property
+    def resting(self) -> Flags:
+        """Creatures that were satiated in the last tick and so rested (needs only)."""
+        if self._resting.size != self.count:
+            return np.zeros(self.count, dtype=np.bool_)
+        return self._resting
 
     @property
     def age_hours(self) -> Values:
@@ -380,6 +423,8 @@ class Fauna:
             land = self._terrain.land
             self._terrain.adjust_fertility(np.where(land, self._soil, np.float32(0.0)))
         dead = self._hunt(rng, hours)
+        if self._needs is not None:
+            self._water_from_food()
         # The tick's own balance, before any breeding: what eating and moving earned.
         self._learn(self._energy - before, hours, ctx.t_ms)
         in_fire = self._burn(hours)
@@ -424,6 +469,17 @@ class Fauna:
         return []
 
     def get_state(self) -> Tree:
+        tally = {name: int(value) for name, value in vars(self.tally).items()}
+        state = self._state(tally)
+        if self._needs is not None:
+            # Needs (ADR 0026): written only with them on, so a world with them off is saved
+            # as it always was.
+            state["water"] = self._water.copy()
+        else:
+            del tally["thirst"]
+        return state
+
+    def _state(self, tally: dict[str, int]) -> Tree:
         return {
             "positions": self._positions.copy(),
             "energy": self._energy.copy(),
@@ -453,7 +509,7 @@ class Fauna:
             "scent": self._scent.copy(),
             "next_id": self._next_id,
             "arrival_at_h": self._arrival_at_h,
-            "tally": {name: int(value) for name, value in vars(self.tally).items()},
+            "tally": tally,
         }
 
     def set_state(self, tree: Tree) -> None:
@@ -463,7 +519,13 @@ class Fauna:
         self._idle_h = np.array(tree["idle_h"], dtype=np.float32)
         self._heading = np.array(tree["heading"], dtype=np.float32)
         self._genes = np.array(tree["genes"], dtype=np.float32).reshape(-1, GENE_COUNT)
-        self._weights = np.array(tree["weights"], dtype=np.float32).reshape(-1, brain.WEIGHT_COUNT)
+        # Brains have the needs' senses only in a world with the needs on (brain.widen): a
+        # save written with them on has its water too; one written with them off gets the
+        # senses with zero weights.
+        width = brain.NEEDS_WEIGHT_COUNT if "water" in tree else brain.WEIGHT_COUNT
+        weights = np.array(tree["weights"], dtype=np.float32).reshape(-1, width)
+        on = self._needs is not None
+        self._weights = brain.widen(weights) if on else brain.narrow(weights)
         self._slots = np.array(tree["slots"], dtype=np.uint16)
         self._ids = np.array(tree["ids"], dtype=np.int64)
         self._origin = np.array(tree["origin"], dtype=np.int32)
@@ -489,6 +551,13 @@ class Fauna:
         self._arrival_at_h = float(tree["arrival_at_h"])
         self.tally = Tally(**cast(dict[str, int], tree["tally"]))
         self._refresh()
+        # A save without water (written with the needs off) reads as every reserve full.
+        if self._needs is not None:
+            full = self.water_capacity
+            saved = tree.get("water")
+            self._water = full if saved is None else np.array(saved, dtype=np.float32)
+        else:
+            self._water = np.zeros(0, dtype=np.float32)
 
     # -- a tick, step by step --
 
@@ -535,11 +604,16 @@ class Fauna:
             ease,
             browse,
         )
+        if self._needs is not None:
+            senses = self._sense_needs(senses)
         # Roaming: a heading that drifts slowly, so a creature with nothing to steer by
         # covers ground instead of jittering in place.
         turn = rng.normal(0.0, cfg.wander_turn * np.sqrt(hours), self.count)
         self._heading = (self._heading + turn).astype(np.float32)
         roam = np.stack([np.cos(self._heading), np.sin(self._heading)], axis=1)
+        if self._needs is not None:
+            # The satiated do not roam (needs §5): the random heading is for the needy.
+            roam[self._resting] = 0.0
         if cfg.learning:
             drive = brain.think(brain.with_learned(self._weights, self._learned), senses)
             # Exploration: slowly varying noise on the drive, remembered in the trace
@@ -562,6 +636,14 @@ class Fauna:
         else:
             drive = brain.think(self._weights, senses)
         steering = np.tanh(drive) + np.float32(cfg.wander_noise) * roam
+        if self._needs is not None:
+            # A satiated creature stays where it is unless something calls it: a weak drive
+            # leaves it standing, except one that senses a mate or a threat (rest never
+            # stops a search for a mate nor a flight).
+            weak = np.hypot(steering[:, 0], steering[:, 1]) < self._needs.rest_still_below
+            S = brain.Sense
+            called = (senses[:, [S.MATE_X, S.MATE_Y, S.THREAT_X, S.THREAT_Y]] != 0.0).any(axis=1)
+            steering[self._resting & weak & ~called] = 0.0
         torpid = self._torpid
         steering[torpid] = 0.0  # the torpid lie still
         rows, columns = creature.cells_of(self._positions, self._shape)
@@ -583,6 +665,8 @@ class Fauna:
         burnt = np.where(torpid, burnt * torpor, burnt).astype(np.float32)
         self._energy = self._energy - burnt
         self._in_water = in_water
+        if self._needs is not None:
+            self._thirst_and_drink(travelled, hours)
 
         rows, columns = creature.cells_of(self._positions, self._shape)
         sun = rare.sunlight(
@@ -630,6 +714,84 @@ class Fauna:
         ageing = np.where(torpid, np.float32(cfg.hibernation_ageing_share), np.float32(1.0))
         self._age_h = (self._age_h + np.float32(hours) * ageing).astype(np.float32)
         self._idle_h = self._idle_h + np.float32(hours)
+
+    # -- needs (ADR 0026): thirst and the satiated rest --
+
+    def _water_field_cells(self) -> int:
+        """How far the map of the nearest water reaches (cells): the longest sense range,
+        and at least the drinking reach."""
+        cfg, needs = self._cfg, self._needs
+        drink = 0.0 if needs is None else needs.drink_cells
+        return int(np.ceil(max(cfg.sense_base + cfg.sense_gain, drink))) + 1
+
+    def _to_water(self) -> tuple[Values, Values, Values]:
+        """Offset (x, y) from each creature to the centre of the nearest fresh water cell
+        and its length; the length is inf where none is within the map's reach."""
+        rows, columns = creature.cells_of(self._positions, self._shape)
+        near_r, near_c = self._terrain.nearest_water(self._water_field_cells())
+        wr, wc = near_r[rows, columns], near_c[rows, columns]
+        found = wr >= 0
+        dx = np.where(found, wc - self._positions[:, 0], 0.0).astype(np.float32)
+        dy = np.where(found, wr - self._positions[:, 1], 0.0).astype(np.float32)
+        far = np.where(found, np.hypot(dx, dy), np.inf).astype(np.float32)
+        return dx, dy, far
+
+    def _sense_needs(self, senses: brain.Senses) -> brain.Senses:
+        """The needs' senses added to the brain's inputs, and who is satiated (resting).
+
+        ``WATER`` is the reserve as a share of capacity; ``WATER_X/Y`` the way to the
+        nearest fresh water within sense range, a unit vector × thirst's urgency (0 at or
+        above thirst_share of the reserve, 1 when empty). The satiated do not smell for food."""
+        needs = self._needs
+        assert needs is not None
+        body = self._body
+        share = (self._water / np.maximum(self.water_capacity, 1e-9)).astype(np.float32)
+        urgency = np.clip(1.0 - share / np.float32(needs.thirst_share), 0.0, 1.0)
+        dx, dy, far = self._to_water()
+        seen = (far <= body.sense_range) & (far > 1e-3)
+        pull = np.where(seen, urgency / np.maximum(far, 1e-3), 0.0).astype(np.float32)
+        extra = np.zeros((self.count, brain.NEEDS_SENSE_COUNT - brain.SENSE_COUNT), np.float32)
+        wide = np.concatenate([senses, extra], axis=1)
+        wide[:, brain.Sense.WATER] = share
+        wide[:, brain.Sense.WATER_X] = dx * pull
+        wide[:, brain.Sense.WATER_Y] = dy * pull
+        self._resting = (
+            (self._energy >= np.float32(needs.rest_energy_share) * body.capacity)
+            & (share >= np.float32(needs.rest_water_share))
+            & ~self._torpid
+        )
+        smells = np.array(_FOOD_SMELLS, dtype=np.intp)
+        wide[np.ix_(np.flatnonzero(self._resting), smells)] = 0.0
+        return wide
+
+    def _thirst_and_drink(self, travelled: Values, hours: float) -> None:
+        """Water burnt by living and walking; drunk within drink_cells of fresh water."""
+        needs = self._needs
+        assert needs is not None
+        cfg, body = self._cfg, self._body
+        scaled = body.mass ** np.float32(cfg.metabolic_exponent)
+        lost = scaled * (
+            np.float32(needs.water_rate * hours) + np.float32(needs.water_move_cost) * travelled
+        )
+        torpor = np.float32(cfg.hibernation_burn_share)
+        lost = np.where(self._torpid, lost * torpor, lost)
+        capacity = self.water_capacity
+        _, _, far = self._to_water()
+        drinking = (far <= np.float32(needs.drink_cells)) & ~self._torpid
+        drunk = np.where(drinking, np.float32(needs.drink_rate * hours) * capacity, 0.0)
+        self._water = np.minimum(self._water - lost + drunk, capacity).astype(np.float32)
+
+    def _water_from_food(self) -> None:
+        """Water in this tick's meals: meat's × the diet gene, and a little in plants."""
+        needs = self._needs
+        assert needs is not None
+        diet = self._genes[:, Gene.DIET]
+        plants = np.maximum(self._meal - self._meat, 0.0)
+        got = (
+            np.float32(needs.meat_water) * diet * self._meat
+            + np.float32(needs.plant_water) * plants
+        )
+        self._water = np.minimum(self._water + got, self.water_capacity).astype(np.float32)
 
     def _swallow(
         self,
@@ -814,6 +976,8 @@ class Fauna:
             starved &= ~in_fire
         dead[starved & self._in_water] = Death.DROWNED
         dead[starved & ~self._in_water] = Death.STARVED
+        if self._needs is not None:
+            dead[(dead < 0) & (self._water <= 0)] = Death.THIRST
         dead[(dead < 0) & (self._age_h >= self._body.lifespan_h)] = Death.OLD_AGE
         return dead
 
@@ -1000,7 +1164,12 @@ class Fauna:
         self.tally.killed += int(causes[Death.KILLED])
         self.tally.drowned += int(causes[Death.DROWNED])
         self.tally.burnt += int(causes[Death.BURNT])
+        self.tally.thirst += int(causes[Death.THIRST])
         keep = ~gone
+        if self._needs is not None:
+            self._water = self._water[keep]
+            if self._resting.size == keep.size:
+                self._resting = self._resting[keep]
         self._positions, self._energy = self._positions[keep], self._energy[keep]
         self._age_h, self._idle_h = self._age_h[keep], self._idle_h[keep]
         self._heading = self._heading[keep]
@@ -1061,6 +1230,11 @@ class Fauna:
         self._generation = np.concatenate([self._generation, generation]).astype(np.int32)
         self._body = body_of(cfg, self._genes, self._slots)
         self._apart = None
+        if self._needs is not None:
+            # Newcomers and newborns arrive with their water reserve full.
+            self._water = np.concatenate([self._water, self.water_capacity[old:]])
+            if self._resting.size == old:
+                self._resting = np.concatenate([self._resting, np.zeros(count, np.bool_)])
         # Newcomers have learned nothing of their own (newborns may carry a share of their
         # mother's plant preferences), and expect to burn their resting metabolism.
         nothing = np.zeros((count, brain.LEARNED_COUNT), dtype=np.float32)
@@ -1104,6 +1278,7 @@ class Fauna:
         self._meal = np.zeros(self.count, dtype=np.float32)
         self._meat = np.zeros(self.count, dtype=np.float32)
         self._leftover = np.zeros(self.count, dtype=np.float32)
+        self._resting = np.zeros(self.count, dtype=np.bool_)
         self._apart = None
 
     # -- god powers (M8) --
@@ -1237,7 +1412,7 @@ class Fauna:
         if count <= 0:
             return []
         genes = gn.mutate_genes(rng, np.repeat(base, count, axis=0), cfg.founder_spread)
-        weights = brain.founder_weights(rng, cfg, genes)
+        weights = brain.founder_weights(rng, cfg, genes, self._needs)
         scatter = rng.normal(0.0, cfg.founder_radius_cells / 2.0, (count, 2)).astype(np.float32)
         positions = np.array([spots_x[spot], spots_y[spot]], dtype=np.float32) + scatter
         positions[:, 0] = np.clip(positions[:, 0], 0.0, self._shape[1] - 1.0)

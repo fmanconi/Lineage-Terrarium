@@ -517,6 +517,9 @@ class Terrain:
         self._needs = needs
         # Lakes and springs (ADR 0026), derived from the height on request; None = stale.
         self._water: tuple[Mask, NDArray[np.int64]] | None = None
+        # The nearest fresh water of every cell (`nearest_water`), for the water it was read
+        # from: (that water, out to how many cells, rows, columns).
+        self._reach: tuple[object, int, NDArray[np.int32], NDArray[np.int32]] | None = None
         self._geo = geometry(cfg)
         shape = (cfg.grid_height, cfg.grid_width)
         self._height: Grid = np.zeros(shape, dtype=_F)
@@ -603,6 +606,25 @@ class Terrain:
             )
             self._water = (lake, spring)
         return self._water
+
+    @property
+    def fresh_water(self) -> Mask:
+        """Cells creatures drink from: lakes and springs (none while the needs are off)."""
+        lake, spring = self._fresh_water()
+        sources = lake.copy()
+        sources[spring[:, 0], spring[:, 1]] = True
+        return sources
+
+    def nearest_water(self, max_cells: int) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+        """(row, column) of the nearest fresh water within ``max_cells`` of every cell, -1
+        where there is none; read once each time the water changes (a terrain tick)."""
+        water_now = self._fresh_water()
+        reach = self._reach
+        if reach is None or reach[0] is not water_now or reach[1] != max_cells:
+            rows, columns = water.nearest_source(self.fresh_water, max_cells)
+            reach = (water_now, max_cells, rows, columns)
+            self._reach = reach
+        return reach[2], reach[3]
 
     def adjust_fertility(self, change: Grid) -> None:
         """Hook for flora: add ``change`` to the fertility grid (soil building, fire)."""

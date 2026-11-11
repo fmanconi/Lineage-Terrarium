@@ -724,12 +724,33 @@ class NeedsConfig:
     spring_spacing_cells: int = 16
     spring_low: float = 0.15
     spring_high: float = 0.8
+    # Thirst (phase 3): the water reserve, its drain and its sources.
+    water_per_mass: float = 1.0
+    water_rate: float = 0.02
+    water_move_cost: float = 0.003
+    meat_water: float = 0.004
+    plant_water: float = 0.0005
+    drink_rate: float = 2.0
+    drink_cells: float = 1.5
+    thirst_share: float = 0.5
+    instinct_water: float = 4.0
+    # Satiated rest.
+    rest_energy_share: float = 0.7
+    rest_water_share: float = 0.6
+    rest_still_below: float = 0.3
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
             if not ok:
                 raise ConfigError(f"[needs] {message}")
 
+        for name in ("water_per_mass", "water_rate", "drink_rate"):
+            check(getattr(self, name) > 0, f"{name} must be positive")
+        for name in ("water_move_cost", "meat_water", "plant_water", "drink_cells",
+                     "instinct_water", "rest_still_below"):  # fmt: skip
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
+        for name in ("thirst_share", "rest_energy_share", "rest_water_share"):
+            check(0 < getattr(self, name) <= 1, f"{name} must be in (0, 1]")
         check(self.lake_min_depth > 0, "lake_min_depth must be positive")
         check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
         check(self.spring_spacing_cells >= 1, "spring_spacing_cells must be at least 1")
