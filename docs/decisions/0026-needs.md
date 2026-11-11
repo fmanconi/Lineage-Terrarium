@@ -1,7 +1,8 @@
 # 0026 — Needs: thirst beside hunger, as an extension that is off by default
 
 - **Status**: accepted in part: steps 2 and 3 built (2026-11-11), step 4 (the genes) built
-  (2026-11-12); memory, groups and fights are still proposals
+  (2026-11-12), step 5 (memory, drought, groups, fights) built (2026-11-12); climate and
+  the renderer's side of groups and fights still to come
 - **Date**: 2026-11-11
 
 ## Context
@@ -101,3 +102,32 @@ Decided while building it (numbers in `docs/design/needs.md` §14):
    The defaults are the milder point; the bands were not moved. N4 is to be judged after
    memory (step 5) and droughts (step 6), on 20 seeds and against the inert control: a
    proposal for the owner.
+
+## Step 5 (memory, drought, groups, fights), 2026-11-12
+
+Decided while building it (numbers in `docs/design/needs.md` §15):
+
+1. **Still no schema bump.** Memory, census labels, flight, fight cooldowns (fauna), the
+   dry count and the depth lost (terrain), the next group id (species) and a staged
+   drought (weather) are optional keys written only with the needs on (the drought only
+   once one is staged); a save without them reads as nothing remembered, no group, no
+   drought. With the needs off the state hash is HEAD's (v13 + 3 days; a new world after
+   400 days), checked by hand against hashes recorded before the code.
+2. **Groups are found by the species census** (daily, `species.find_groups`), which hands
+   species and groups to the fauna (`Herd.set_census`); the fauna keeps them per creature
+   so that a save resumes bit for bit, and newborns take their mother's.
+3. **Fights need no draw**: who fights, who wins and the tie-break (age, energy, id) are
+   deterministic; a pair of sides waits a day before it can fight again, so every fight
+   has its outcome at once (N8). Fights are between species only, at water or food both
+   need; a clearing is read as food two hungry rivals share, not a place of its own.
+4. **Travel reuses the water sense and the heading**: the sim sends no travel order; the
+   renderer's travel mode already follows a sim position that runs ahead.
+5. **Drought is weather felt by the lakes**, and a `Drought` input event stages one for the
+   tools; the island's own weather is unchanged. A spell of rain all but resets the dry
+   count (the first version, one day back per hour of rain, drifted into lasting drought).
+6. **Measured, 2 years × 3 seeds**: N0, N2, N5, N8 pass; N6 passes (2 of 3) while its
+   control without a drought does not (0 of 3), so N6 should be judged against that control
+   (a proposal for the owner, as for N4); N1 0 of 3, N3 2 of 3; N7 fails (gregarious species
+   0–15% in groups of 3, against 40%): groups do not pay for themselves and GREGARIOUS
+   drifts down. Stronger cohesion and a wider link were tried and did not reach the band;
+   the bands were not moved. Making groups pay is a design choice left to the owner.
