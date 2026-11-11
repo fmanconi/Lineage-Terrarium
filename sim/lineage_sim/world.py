@@ -71,8 +71,10 @@ def default_subsystems(config: Config) -> list[Subsystem]:
     fire = Wildfire(config.flora, flora, terrain)
     fauna = Fauna(config.fauna, terrain, flora, fire, config.needs)
     # The weather before the fire, which strikes and spreads by it (R4).
-    weather = Weather(config.weather, fire)
-    species = Species(config.species, fauna, config.fauna.predator_min_diet)
+    # With the needs on the lakes feel the rain, and the census finds groups (step 5).
+    needs = config.needs if config.needs.enabled else None
+    weather = Weather(config.weather, fire, terrain if needs is not None else None)
+    species = Species(config.species, fauna, config.fauna.predator_min_diet, needs)
     # Presence first: it hands the others the light before they tick.
     presence = Presence(config.presence, terrain, flora, fire, fauna)
     # The apocalypse watches for the last death; the chronicle, after it, tells of the end.
@@ -88,6 +90,7 @@ def default_subsystems(config: Config) -> list[Subsystem]:
         landmass_min_cells=config.terrain.landmass_min_cells,
         herbivore_max_diet=config.fauna.herbivore_max_diet,
         predator_min_diet=config.fauna.predator_min_diet,
+        needs=needs,
     )
     return [presence, weather, terrain, flora, fire, fauna, species, apocalypse, chronicle]
 

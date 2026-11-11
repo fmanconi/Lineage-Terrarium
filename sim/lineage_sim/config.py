@@ -751,6 +751,39 @@ class NeedsConfig:
     reserve_burn: float = 0.15
     cost_range: float = 0.03
     cost_gregarious: float = 0.03
+    # Drought (step 5): shallow lakes dry when the rain fails.
+    lake_dry_after_days: float = 7.0
+    lake_dry_rate: float = 0.002
+    lake_dry_max: float = 0.05
+    lake_refill_per_rain_hour: float = 24.0
+    # Memory of places and travel (step 5, §6).
+    memory_slots_min: int = 1
+    memory_slots_max: int = 5
+    memory_cells: float = 60.0
+    range_reach: float = 0.5
+    memory_merge_cells: float = 6.0
+    # Groups (step 5, §7).
+    group_link_cells: float = 4.0
+    group_min_members: int = 2
+    cohesion: float = 0.3
+    group_space_cells: float = 2.0
+    vigilance_cells: float = 6.0
+    pack_bonus: float = 0.25
+    pack_reach_cells: float = 3.0
+    pack_most: int = 3
+    drinkers_per_source: float = 3.0
+    # Fights (step 5, §7).
+    fight_cells: float = 1.5
+    contest_cells: float = 3.0
+    side_cells: float = 4.0
+    fight_cost: float = 0.03
+    fight_wound: float = 0.2
+    flee_hours: float = 2.0
+    fight_cooldown_days: float = 1.0
+    fight_importance: int = 2
+    fight_notable_importance: int = 3
+    fight_notable_members: int = 6
+    fight_gap_days: float = 7.0
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -771,6 +804,25 @@ class NeedsConfig:
             check(0 <= getattr(self, name) < 1, f"{name} must be in [0, 1)")
         for name in ("founder_gene_spread", "cost_range", "cost_gregarious"):
             check(getattr(self, name) >= 0, f"{name} must not be negative")
+        for name in ("lake_dry_after_days", "lake_dry_rate", "lake_dry_max",
+                     "lake_refill_per_rain_hour", "memory_cells", "memory_merge_cells",
+                     "group_link_cells", "cohesion", "group_space_cells", "vigilance_cells",
+                     "pack_bonus", "pack_reach_cells", "drinkers_per_source", "fight_cells",
+                     "contest_cells", "side_cells", "fight_cost", "fight_wound", "flee_hours",
+                     "fight_cooldown_days", "fight_gap_days"):  # fmt: skip
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
+        check(0 <= self.range_reach < 1, "range_reach must be in [0, 1)")
+        check(
+            1 <= self.memory_slots_min <= self.memory_slots_max,
+            "need 1 <= memory_slots_min <= memory_slots_max",
+        )
+        check(self.group_min_members >= 2, "group_min_members must be at least 2")
+        check(self.pack_most >= 0, "pack_most must not be negative")
+        check(self.drinkers_per_source > 0, "drinkers_per_source must be positive")
+        check(self.fight_cooldown_days > 0, "fight_cooldown_days must be positive")
+        for name in ("fight_importance", "fight_notable_importance"):
+            check(1 <= getattr(self, name) <= 5, f"{name} must be in 1..5")
+        check(self.fight_notable_members >= 2, "fight_notable_members must be at least 2")
         check(self.lake_min_depth > 0, "lake_min_depth must be positive")
         check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
         check(self.spring_spacing_cells >= 1, "spring_spacing_cells must be at least 1")

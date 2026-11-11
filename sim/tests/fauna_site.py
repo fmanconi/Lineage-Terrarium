@@ -141,6 +141,13 @@ class Site:
         }
         if "water" in state:  # the needs are on
             extra["water"] = (water_share * body.water_capacity).astype(np.float32)
+            # Step 5: nothing remembered, no census yet, nobody fleeing.
+            slots = state["memory"].shape[1]
+            extra["memory"] = np.full((count, slots, 2), np.nan, dtype=np.float32)
+            extra["memory_age"] = np.zeros((count, slots), dtype=np.float32)
+            extra["species"] = np.zeros(count, dtype=np.int64)
+            extra["group"] = np.zeros(count, dtype=np.int64)
+            extra["flee_h"] = np.zeros(count, dtype=np.float32)
         for key, value in extra.items():
             state[key] = np.concatenate([state[key], value])
         state["ancestors"] = np.concatenate([state["ancestors"], genome_row])

@@ -38,10 +38,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from lineage_sim.clock import MS_PER_DAY, Instant, Season
-from lineage_sim.config import ChronicleConfig
+from lineage_sim.config import ChronicleConfig, NeedsConfig
 from lineage_sim.events import (
     ChronicleEntry,
     CraterFormed,
+    CreaturesFought,
     EarthquakeStruck,
     FireEnded,
     FireStarted,
@@ -100,6 +101,7 @@ class Kind(Enum):
     DARK_AGE = "dark_age"
     DAWN = "dawn"
     SEASON = "season"
+    FIGHT = "fight"  # needs step 5: two species fought over water or food
 
 
 KINDS = tuple(Kind)
@@ -214,6 +216,11 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     ),
     "earthquake": ("An earthquake shook the island.", "The earth shook and the land shifted."),
     "meteor": ("A meteor struck the island and left a crater.",),
+    "fight": (
+        "The {winner} drove the {loser} away from {place} ({won} against {lost}).",
+        "At {place}, {won} {winner} fought off {lost} {loser}.",
+    ),
+    "fight_fallen": ("The {winner} fought the {loser} at {place}; {fallen} of the {loser} fell.",),
     "power_meteor": ("A meteor fell from the sky at the god's call.",),
     "power_rain": ("The heavens opened at the god's call: rain fell over the island.",),
     "power_seed": ("At the god's call, seeds rained on the island from distant lands.",),
@@ -364,8 +371,11 @@ class Chronicle:
         landmass_min_cells: int,
         herbivore_max_diet: float,
         predator_min_diet: float,
+        needs: NeedsConfig | None = None,
     ) -> None:
         self._cfg = cfg
+        # Fights are told only in a world with the needs on (step 5), with their settings.
+        self._needs = needs if needs is not None and needs.enabled else None
         self._land = land
         self._plants = plants
         self._animals = animals
@@ -717,7 +727,46 @@ class Chronicle:
                                f"power_{event.power}", {}, xy=(event.x, event.y))  # fmt: skip
         if isinstance(event, SeasonStarted):
             return self._season(event.season, ctx)
+        if isinstance(event, CreaturesFought):
+            return self._fight(event, ctx)
         return []
+
+    def _fight(self, event: CreaturesFought, ctx: Context) -> list[OutputEvent]:
+        """A fight between two species (needs step 5): notable when many fought or one fell;
+        once per pair of species per fight_gap_days."""
+        needs = self._needs
+        if needs is None:
+            return []
+        members = len(event.winners) + len(event.losers)
+        notable = members >= needs.fight_notable_members or bool(event.fallen)
+        importance = needs.fight_notable_importance if notable else needs.fight_importance
+        census = self._census
+        fields: dict[str, object] = {
+            "winner": census.record(event.winner_species).name,
+            "loser": census.record(event.loser_species).name,
+            "won": len(event.winners),
+            "lost": len(event.losers),
+            "fallen": len(event.fallen),
+            "place": "the water" if self._at_water(event) else "the grazing",
+        }
+        pair = sorted((event.winner_species, event.loser_species))
+        return self._write(
+            ctx, Kind.FIGHT, importance, "fight_fallen" if event.fallen else "fight", fields,
+            species=event.winner_species, tag=f"{pair[0]}-{pair[1]}",
+            gap_days=needs.fight_gap_days, xy=(event.x, event.y),
+        )  # fmt: skip
+
+    def _at_water(self, event: CreaturesFought) -> bool:
+        """Whether a fight broke out by fresh water (or on food)."""
+        needs = self._needs
+        water = getattr(self._land, "fresh_water", None)
+        if needs is None or water is None:
+            return False
+        grid = np.asarray(water)
+        reach = int(np.ceil(needs.contest_cells))
+        row, column = round(event.y), round(event.x)
+        top, left = max(0, row - reach), max(0, column - reach)
+        return bool(grid[top : row + reach + 1, left : column + reach + 1].any())
 
     def _fire(self, event: FireEnded, ctx: Context) -> list[OutputEvent]:
         cfg = self._cfg

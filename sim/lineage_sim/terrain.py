@@ -520,6 +520,11 @@ class Terrain:
         # The nearest fresh water of every cell (`nearest_water`), for the water it was read
         # from: (that water, out to how many cells, rows, columns).
         self._reach: tuple[object, int, NDArray[np.int32], NDArray[np.int32]] | None = None
+        # Drought (needs step 5): hours without rain (less what rain gave back), and the depth
+        # of water the lakes have lost to it, read on the last terrain tick. Saved only with
+        # the needs on.
+        self._dry_h = 0.0
+        self._dry_depth = 0.0
         self._geo = geometry(cfg)
         shape = (cfg.grid_height, cfg.grid_width)
         self._height: Grid = np.zeros(shape, dtype=_F)
@@ -592,9 +597,9 @@ class Terrain:
         if needs is None or not needs.enabled:
             return np.zeros(self._height.shape, dtype=bool), np.zeros((0, 2), dtype=np.int64)
         if self._water is None:
-            lake = water.lakes(
-                self._height, self._sea_level, needs.lake_min_depth, needs.lake_min_cells
-            )
+            # A drought takes the shallows: only water deeper than what it took stands.
+            depth = needs.lake_min_depth + self._dry_depth
+            lake = water.lakes(self._height, self._sea_level, depth, needs.lake_min_cells)
             spring = water.springs(
                 self._height,
                 self._sea_level,
@@ -625,6 +630,35 @@ class Terrain:
             reach = (water_now, max_cells, rows, columns)
             self._reach = reach
         return reach[2], reach[3]
+
+    @property
+    def dry_days(self) -> float:
+        """Days without rain the lakes feel (less what rain gave back); 0 with the needs off."""
+        return self._dry_h / 24.0
+
+    @property
+    def dry_depth(self) -> float:
+        """Depth of water (height units) the lakes have lost to drought, as of the last
+        terrain tick; 0 with the needs off."""
+        return self._dry_depth
+
+    def note_weather(self, raining: bool, hours: float) -> None:
+        """Hook for the weather (needs step 5): ``hours`` passed with or without rain."""
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return
+        if raining:
+            self._dry_h = max(0.0, self._dry_h - needs.lake_refill_per_rain_hour * hours)
+        else:
+            self._dry_h += hours
+
+    def _read_drought(self) -> None:
+        """The lakes' loss to drought, read once a terrain tick from the dry hours."""
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return
+        dry = max(0.0, self._dry_h / 24.0 - needs.lake_dry_after_days)
+        self._dry_depth = min(needs.lake_dry_max, needs.lake_dry_rate * dry)
 
     def adjust_fertility(self, change: Grid) -> None:
         """Hook for flora: add ``change`` to the fertility grid (soil building, fire)."""
@@ -691,6 +725,7 @@ class Terrain:
 
         self._height, self._fertility = height, fertility
         self._water = None
+        self._read_drought()
         outputs += self._relabel(ctx.t_ms)
         return outputs
 
@@ -698,7 +733,7 @@ class Terrain:
         return []
 
     def get_state(self) -> Tree:
-        return {
+        state: Tree = {
             "height": self._height.copy(),
             "fertility": self._fertility.copy(),
             "hotspots": self._hotspots.copy(),
@@ -707,6 +742,11 @@ class Terrain:
             "continent_seeds": list(self._continent_seeds),
             "roughness_seed": self._roughness_seed,
         }
+        if self._needs is not None and self._needs.enabled:
+            # Drought (needs step 5): only with the needs on, so a world without is unchanged.
+            state["dry_h"] = self._dry_h
+            state["dry_depth"] = self._dry_depth
+        return state
 
     def set_state(self, tree: Tree) -> None:
         shape = (self._cfg.grid_height, self._cfg.grid_width)
@@ -722,6 +762,9 @@ class Terrain:
         seeds = cast(list[int], tree["continent_seeds"])
         self._continent_seeds = (int(seeds[0]), int(seeds[1]), int(seeds[2]))
         self._roughness_seed = int(tree["roughness_seed"])
+        # A save without them (needs off, or before step 5): no drought.
+        self._dry_h = float(tree.get("dry_h", 0.0))
+        self._dry_depth = float(tree.get("dry_depth", 0.0))
         self._refresh()
 
     # -- internals --
