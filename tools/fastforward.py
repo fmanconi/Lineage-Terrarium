@@ -72,7 +72,7 @@ from lineage_sim.events import (
 )
 from lineage_sim.fauna import brain
 from lineage_sim.fauna.brain import Sense
-from lineage_sim.fauna.genome import Gene
+from lineage_sim.fauna.genome import Gene, NeedsGene
 from lineage_sim.flora import LOW_FORMS, WOODY_FORMS, Cover, Rare
 from lineage_sim.flora import Gene as PlantGene
 from lineage_sim.rare import CREATURE_GENES, PLANT_GENES, carries
@@ -483,6 +483,13 @@ class Probes:
             values, name = fauna.genes[:, gene], f"gene_{gene.name.lower()}"
             row[f"{name}_high"] = float(np.mean(values >= NICHE_HIGH)) if n else np.nan
             row[f"{name}_low"] = float(np.mean(values <= NICHE_LOW)) if n else np.nan
+        if fauna.needs is not None:
+            # The needs' genes (ADR 0026, step 4): mean and ends, only in runs with them on.
+            for needs_gene in NeedsGene:
+                values, name = fauna.genes[:, needs_gene], f"gene_{needs_gene.name.lower()}"
+                row[name] = float(values.mean()) if n else np.nan
+                row[f"{name}_high"] = float(np.mean(values >= NICHE_HIGH)) if n else np.nan
+                row[f"{name}_low"] = float(np.mean(values <= NICHE_LOW)) if n else np.nan
         # Habitat: share of creatures standing on each land-cover class.
         if n:
             xs = np.clip(np.rint(fauna.positions[:, 0]), 0, flora.biomass.shape[1] - 1)

@@ -19,6 +19,10 @@ fauna tick (10 sim-minutes) at a time, and prints:
   it stood still. With the needs on, satiated is the sim's own flag (energy and water above
   ``[needs] rest_*_share``); with them off, energy above ``rest_energy_share`` alone, so a
   world without needs gives the baseline.
+* with the needs on, **the needs' genes** (step 4): their mean among the living, the mean
+  WATER_ECONOMY and RESERVE of each species of at least 5, **N4** (how many species are
+  pairwise at least 0.3 apart in mean WATER_ECONOMY), and each gene's mean over the run
+  from ``runs/<id>/seeds/<seed>.npz`` (written by ``tools.fastforward``).
 
 Read-only: nothing is written but the printed report.
 """
@@ -31,6 +35,7 @@ from pathlib import Path
 import numpy as np
 from lineage_sim.config import parse_config
 from lineage_sim.events import CreaturesDied
+from lineage_sim.fauna.genome import NeedsGene
 from lineage_sim.state import io
 from lineage_sim.world import World
 
@@ -157,6 +162,78 @@ def main() -> None:
         f"energy share of the living now: median {np.median(energy_now):.2f}, "
         f"p10 {np.percentile(energy_now, 10):.2f}, under 10%: {(energy_now < 0.1).mean():.0%}"
     )
+    if fauna.needs is not None:
+        needs_genes(world, args.run / "seeds" / f"{args.seed}.npz")
+
+
+# A species counts for N4 with at least this many living members (a stray is no strategy).
+N4_MIN_MEMBERS = 5
+# N4's step: species at least this far apart in mean WATER_ECONOMY.
+N4_APART = 0.3
+
+
+def spaced(means: list[float], apart: float) -> list[float]:
+    """The most values of ``means`` that are pairwise at least ``apart`` (greedy on the
+    sorted values, which is the largest such set on a line)."""
+    chosen: list[float] = []
+    for value in sorted(means):
+        if not chosen or value - chosen[-1] >= apart:
+            chosen.append(value)
+    return chosen
+
+
+def needs_genes(world: World, series_path: Path) -> None:
+    """The needs' genes (ADR 0026, step 4): the living now, by species (N4), and their
+    trajectory over the run when its series are at ``series_path``."""
+    fauna = world.fauna
+    if fauna.count:
+        parts = []
+        for gene in NeedsGene:
+            values = fauna.genes[:, gene]
+            parts.append(
+                f"{gene.name} {values.mean():.2f} "
+                f"(p10 {np.percentile(values, 10):.2f}, p90 {np.percentile(values, 90):.2f})"
+            )
+        print("needs genes of the living now: " + "; ".join(parts))
+        labels = world.species.labels_now()
+        rows = []
+        for species in np.unique(labels[labels > 0]).tolist():
+            members = labels == species
+            if int(members.sum()) < N4_MIN_MEMBERS:
+                continue
+            genes = fauna.genes[members]
+            rows.append(
+                (
+                    world.species.record(int(species)).name,
+                    int(members.sum()),
+                    float(genes[:, NeedsGene.WATER_ECONOMY].mean()),
+                    float(genes[:, NeedsGene.RESERVE].mean()),
+                )
+            )
+        for name, members, economy, reserve in rows:
+            print(f"  species {name}: {members} alive, WATER_ECONOMY {economy:.2f}, "
+                  f"RESERVE {reserve:.2f}")  # fmt: skip
+        economies = [row[2] for row in rows]
+        chosen = spaced(economies, N4_APART)
+        span = max(economies) - min(economies) if economies else 0.0
+        print(
+            f"N4: {len(chosen)} species pairwise >= {N4_APART} apart in mean WATER_ECONOMY "
+            f"(of {len(rows)} with >= {N4_MIN_MEMBERS} alive; span {span:.2f})"
+        )
+    if not series_path.exists():
+        return
+    with np.load(series_path) as data:
+        years = data["t_years"]
+        names = [f"gene_{gene.name.lower()}" for gene in NeedsGene]
+        if not all(name in data.files for name in names):
+            return
+        print("needs genes over the run (mean of the living, at each year mark):")
+        marks = [float(y) for y in np.arange(0.0, float(years[-1]) + 1e-9, 0.5)]
+        for mark in marks:
+            at = int(np.argmin(np.abs(years - mark)))
+            values = ", ".join(f"{gene.name} {float(data[n][at]):.2f}"
+                               for gene, n in zip(NeedsGene, names, strict=True))  # fmt: skip
+            print(f"  year {years[at]:.1f}: {values}")
 
 
 if __name__ == "__main__":
