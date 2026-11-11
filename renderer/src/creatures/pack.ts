@@ -36,6 +36,11 @@ export const STARE_S = 0.8;
 export const RETREAT_CELLS = 2.5;
 /** Seconds after a face-off before either of the two faces off again. */
 const STANDOFF_REST_S = 6;
+/**
+ * Seconds before a pair faces off again after a draw, or when the weaker had nowhere to back
+ * away to: a face-off must end, not start over every few seconds (a perpetual standoff).
+ */
+const UNSETTLED_REST_S = 45;
 /** A paused animal turns its look toward the pack's heading by at most this much (radians) a pass. */
 const ALIGN_TURN = Math.PI / 4;
 /** How much each pull weighs in a stroll's new way, against the way it chose itself (1). */
@@ -305,10 +310,12 @@ export function updatePackDynamics<M extends PackMember>(
             : "even"
         : packAdvantage(a, b, living);
       const stareTime = sameSpecies ? 1.2 : STARE_S;
-      const restTime = sameSpecies ? 60 : STANDOFF_REST_S;
+      // A draw ends with both backing away (neither has won the place), and a longer rest.
+      const draw = winner === "even";
+      const restTime = sameSpecies ? 60 : draw ? UNSETTLED_REST_S : STANDOFF_REST_S;
       for (const [one, other, loses] of [
-        [a, bh, winner === "b"],
-        [b, ah, winner === "a"],
+        [a, bh, winner === "b" || draw],
+        [b, ah, winner === "a" || draw],
       ] as const) {
         one.pack.stare = stareTime;
         one.pack.rest = restTime;
@@ -347,6 +354,8 @@ export function updatePackDynamics<M extends PackMember>(
       goal.x = head.x + Math.cos(away) * RETREAT_CELLS;
       goal.y = head.y + Math.sin(away) * RETREAT_CELLS;
       if (strollTo(member, motion, goal, free)) state.mode = motion.mode;
+      // Hemmed in, it cannot yield by walking: it yields by keeping off the other a good while.
+      else state.rest = Math.max(state.rest, UNSETTLED_REST_S);
       continue;
     }
     if (motion.following) continue;
