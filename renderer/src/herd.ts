@@ -13,8 +13,22 @@ import type { Spot } from "./atmosphere/atmosphere";
 import { describe as describeCard, dietWord, type CardFacts, type IconName } from "./card";
 import { colour, lookOf } from "./creatures/body";
 import { ownColours, speciesColours, type SpeciesColour } from "./creatures/colours";
-import { GENE_COUNT, GENE_NAMES, geneOf, type Genome } from "./creatures/genome";
-import { parsePhenotypeConfig, phenotype, type PhenotypeConfig } from "./creatures/phenotype";
+import {
+  GENE_COUNT,
+  GENE_NAMES,
+  NEEDS_GENE_NAMES,
+  NEEDS_GENE_NEUTRAL,
+  geneOf,
+  type Genome,
+} from "./creatures/genome";
+import {
+  parseNeedsPhenotypeConfig,
+  parsePhenotypeConfig,
+  phenotype,
+  type NeedsPhenotypeConfig,
+  type Phenotype,
+  type PhenotypeConfig,
+} from "./creatures/phenotype";
 import { EGG_BROOD, NEWBORN_S } from "./creatures/nursery";
 import { DYING, Remains, type BodyView, type Cause, type Laid } from "./creatures/remains";
 import {
@@ -382,7 +396,7 @@ export class Herd {
     const known = this.roster.genomes.get(id);
     if (config === null || known === undefined) return false;
     const genome: Genome = this.genomeOrder.map((index) => known.genome[index] ?? 0);
-    return phenotype(config, genome).brood >= EGG_BROOD;
+    return this.bodyOf(config, genome, known.genome).brood >= EGG_BROOD;
   }
 
   /** Send animal `id` to (x, y), in both views (debugging the look, `CreatureLayer.send`). */
@@ -521,6 +535,9 @@ export class Herd {
   }
 
   private genomeOrder: readonly number[] = GENE_NAMES.map((_, index) => index);
+  /** With the needs on: their config, and where the stream sends the needs genes. */
+  private needsConfig: NeedsPhenotypeConfig | undefined = undefined;
+  private needsOrder: readonly number[] = [];
   /** The growth step each young animal was last drawn at. */
   private readonly drawnGrowth = new Map<number, number>();
   /**
@@ -572,6 +589,27 @@ export class Herd {
       if (index < 0) throw new Error(`stream: no creature gene ${name}`);
       return index;
     });
+    // The needs on (ADR 0026, step 4): bodies read the four needs genes too; their looks
+    // do not (the genome the looks get keeps the 14 body genes).
+    if (message.needs_config === undefined) {
+      this.needsConfig = undefined;
+      this.needsOrder = [];
+    } else {
+      this.needsConfig = parseNeedsPhenotypeConfig(message.needs_config);
+      this.needsOrder = NEEDS_GENE_NAMES.map((name) => {
+        const index = message.genes.indexOf(name);
+        if (index < 0) throw new Error(`stream: no needs gene ${name}`);
+        return index;
+      });
+    }
+  }
+
+  /** The body of an animal of body genes `genome` (`genomeOrder`), with the needs genes
+   * of its stream genome `sent` when the needs are on. */
+  private bodyOf(config: PhenotypeConfig, genome: Genome, sent?: Genome): Phenotype {
+    if (this.needsConfig === undefined) return phenotype(config, genome);
+    const needs = this.needsOrder.map((index) => sent?.[index] ?? NEEDS_GENE_NEUTRAL);
+    return phenotype(config, [...genome, ...needs], this.needsConfig);
   }
 
   /** The seed a layer draws animal `id` from, where the sim has it now. */
@@ -640,7 +678,7 @@ export class Herd {
     const ranked = this.colours.get(species);
     const steps = this.roster.young.get(id);
     const look = {
-      ...lookOf(genome, phenotype(config, genome)),
+      ...lookOf(genome, this.bodyOf(config, genome, known.genome)),
       ...(ranked === undefined ? {} : { colours: ownColours(ranked, genome) }),
       ...(steps === undefined ? {} : { growth: steps / YOUNG_STEPS }),
     };
@@ -906,7 +944,7 @@ export class Herd {
       const built =
         this.phenotypeConfig === null
           ? { mass: 1, limbPairs: 2 }
-          : phenotype(this.phenotypeConfig, meanGenome);
+          : this.bodyOf(this.phenotypeConfig, meanGenome);
       const effectiveMass =
         built.mass * (badgeSignatures.includes("giant") ? this.rareConfig.giant_mass_factor : 1);
       const rawName = this.names.get(id) ?? "";
@@ -1001,7 +1039,7 @@ export class Herd {
     const ranked = this.colours.get(species);
     if (config === null || known === undefined || ranked === undefined) return null;
     const genome: Genome = this.genomeOrder.map((index) => known.genome[index] ?? 0);
-    const body = phenotype(config, genome);
+    const body = this.bodyOf(config, genome, known.genome);
     const colours = ownColours(ranked, genome);
     const signatures = [...this.signatures]
       .sort(([a], [b]) => a - b)

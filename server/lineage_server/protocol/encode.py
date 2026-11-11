@@ -29,6 +29,7 @@ from lineage_sim.events import (
 )
 from lineage_sim.fauna import phenotype
 from lineage_sim.fauna.genome import Gene as CreatureGene
+from lineage_sim.fauna.genome import NeedsGene
 from lineage_sim.flora import RARE_GENES, Cover
 from lineage_sim.flora import Gene as PlantGene
 from lineage_sim.weather import Rain
@@ -106,7 +107,7 @@ def fauna_message(world: World) -> Message:
     keys: Iterable[str] = getattr(phenotype, "CONFIG_KEYS", ())
     rare = importlib.import_module("lineage_sim.rare")
     render_config = getattr(rare, "render_config", None)
-    return {
+    message: Message = {
         "type": "fauna",
         "protocol": PROTOCOL,
         "genes": [gene.name for gene in CreatureGene],
@@ -114,6 +115,13 @@ def fauna_message(world: World) -> Message:
         # What drawing rare genes needs (M7, R2), once the sim names it.
         "rare_config": {} if render_config is None else dict(render_config(config)),
     }
+    needs = getattr(world.fauna, "needs", None)  # read only where the fauna has it
+    if needs is not None:
+        # The needs on (ADR 0026, step 4): genomes carry the four needs genes, and the
+        # phenotype reads their [needs] keys. With the needs off the message is as before.
+        message["genes"] += [gene.name for gene in NeedsGene]
+        message["needs_config"] = phenotype.needs_phenotype_config(needs)
+    return message
 
 
 # How finely a young creature's growth is sent: sixteenths of the way to coming of age.
