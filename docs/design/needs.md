@@ -1,8 +1,10 @@
 # Needs: hunger, thirst and the places they pull creatures to
 
-> **Status: proposal** (ADR 0026), not yet built. Nothing here changes the simulation until
-> the owner approves it; when built it ships as an extension that is **off by default**
-> (`[needs] enabled = false`), so every existing save and every M2–M11 result stays as it is.
+> **Status: in progress** (ADR 0026). Built: water on the map (§12 step 2) and thirst, the
+> brain's water senses and the satiated rest (step 3, §13). It ships **off by default**
+> (`[needs] enabled = false`): with it off every existing save and every M2–M11 result stays
+> as it is (N0, checked by hash). Not built yet: the four genes (step 4), memory, groups,
+> fights, climate.
 
 ## 1. Why
 
@@ -120,8 +122,12 @@ shapes for the owner to choose from; the simulation of flight follows the choice
 
 - `[needs]` section in `default.toml` with `enabled = false`; every rate there with its unit
   and intent (CLAUDE.md §4.5). With it off the state hash is unchanged.
-- Schema bump with a migration and a frozen fixture; the new genes and the water reserve are
-  persisted. The wire format (`protocol/schema.json`) gains `water`, groups and fights.
+- The water reserve is persisted as an **optional** key (fauna `water`, tally `thirst`),
+  written only with the needs on and read as full when absent: no schema bump for step 3,
+  so a world with the needs off is saved bit for bit as before (§13). The four genes of
+  step 4 change the genome and will need the bump, a migration and a frozen fixture. The
+  wire format (`protocol/schema.json`) has `thirst` as a cause of death; `water`, groups and
+  fights come later.
 - `phenotype.py` and the renderer's port stay in step (the cross-language fixture).
 - New random draws only from new streams in `rng.py`.
 - Lakes and springs are part of terrain generation and update on terrain ticks.
@@ -156,3 +162,74 @@ N6 and N7 wait for §6–§8. If a band moves after a run, the report says why
 
 Independent of all this and done first: the tie in the renderer's duel, the missing
 cursor, the launcher and the key map.
+
+## 13. Step 3 as built (2026-11-11): thirst, the water senses, the satiated rest
+
+**What a creature does** with `[needs] enabled = true` (every key in `default.toml`):
+
+- **Reserve**: `water_per_mass × mass`, full at birth and on landing. **Drain** per hour
+  `water_rate × mass^0.75` plus `water_move_cost × mass^0.75` per cell walked; the torpid
+  lose `hibernation_burn_share` of it. No weather term yet.
+- **Sources**: within `drink_cells` of a lake cell or a spring it drinks `drink_rate` of its
+  capacity per hour. Meals carry water: meat `meat_water` per unit of energy × the diet
+  gene, plants `plant_water`. Fresh plants give a grazer about half of what it burns at
+  rest, meat gives a hunter more than it burns.
+- **Death**: water 0 kills (`Death.THIRST`, cause `thirst` on the wire); energy 0 still
+  counts first.
+- **Senses**: `WATER` (reserve share) and `WATER_X/Y`, the unit direction to the nearest
+  fresh water within `water_sense_cells` (24) × urgency, `1 − reserve / thirst_share`
+  (0 above it). The map of the nearest water is computed once per terrain tick
+  (`water.nearest_source`, about 20 ms; lakes and springs about 80 ms), not per creature.
+- **Search**: a thirsty creature that senses no water follows its roaming heading at
+  `search_share` of full speed. Newcomers land within `landing_water_cells` of water.
+- **Rest**: a creature with energy ≥ `rest_energy_share` and water ≥ `rest_water_share` of
+  capacity is satiated: it does not roam, does not smell for food (it grazes where it
+  stands), and a steering weaker than `rest_still_below` leaves it standing, unless it
+  senses a mate or a threat (rest never stops a search for a mate nor a flight).
+
+**The brain**: the weights' layout follows the number of senses (22 off, 25 on;
+`brain.weight_count`, `senses_of`). Founders get `instinct_water` on `WATER_X/Y`. A save
+written with the needs off and loaded with them on gets the new senses with **zero
+weights** (`brain.widen`): its creatures go to water only as far as evolution teaches them
+(the fixture v13 loaded this way: `test_needs.py`). Thirst is not a learned gain.
+
+**Choices made while tuning, with their evidence** (2 years × 3 seeds, office schedule):
+
+| Version | What changed | Outcome |
+|---|---|---|
+| v1 | water sensed in the sense range only (3–12 cells), plants 0.0005, meat 0.004 | 2 worlds of 3 ended; thirst 75% of deaths where life lasted; 65% of those dying of thirst had no water within 13 cells, 75% of thirsty ticks sensed none |
+| v2 | water sensed to 24 cells, search, landing by water, plants 0.007, meat 0.02 | no world ended; thirst 9–25% of deaths |
+| B (default) | rest at energy 0.55 and water 0.5, still below 0.5 | the table below |
+
+Water is sensed further than prey is seen because the creatures have no memory of places
+yet (§6): at the sense range alone, the thirsty that strayed from water never found it. When
+memory comes, `water_sense_cells` should shrink back toward the sense range.
+
+**Acceptance, measured** (`tools.fastforward --years 2 --seeds 3 --schedule office --set
+needs.enabled=true`, then `tools.diagnose_life <run> --seed N --days 3` on the final save;
+baseline: the same with the needs off):
+
+| ID | Band | Baseline (off), seeds 0, 1, 2 | Needs on (default) | Verdict |
+|---|---|---|---|---|
+| N0 | unchanged | — | v13 fixture + 3 days: the same state hash as before this code | PASS |
+| N1 | median straightness ≥ 0.25 | 0.07, 0.06, 0.06 | 0.14, 0.16, 0.26 | FAIL (1 of 3) |
+| N2 | satiated ticks at rest ≥ 30% | 1%, 1%, 2% | 70%, 74%, 68% | PASS |
+| N3 | thirst + starvation 25–50% of deaths | 76%, 58%, 21% | 53%, 49%, 38% | 2 of 3 |
+| N5 | total extinction < 20% of seeds | 0 of 3 | 0 of 3 | PASS (3 seeds only) |
+
+N3 by cause with the needs on (seeds 0, 1, 2, since the world began): starved 1072, 1782,
+434; thirst 282, 684, 838; killed 838, 1393, 653; old age 329, 1081, 1360. Seed 0 stays
+above the band because of **starvation**, as it did without the needs (76%): it is the
+island's own crowding (M11), which the needs lower (76 → 53%) but do not remove. N1
+doubles but stays short of 0.25 in two seeds: rest takes away the jitter of the satiated,
+but the hungry still follow the food smell round the patches they graze (the M5 brain's
+food gradients), and over three days a commute between food and water nets little. Points
+tried: resting at energy 0.7/0.55/0.5 and water 0.6/0.5, still below 0.3/0.5/0.7, thirst
+urgent below 0.4/0.5, search at 0.6/1. N1 stayed within 0.09–0.26 and no point passed N1
+and N3 in all three seeds; the bands were not moved. What should move N1 next is memory
+and routines (§6), not more rest. Three seeds are few: a 20-seed check belongs to step 4.
+
+**Cost**: about 700 ms per sim-day on the PC against 590 with the needs off on the same
+world (10% more creatures alive), above M4.4's 600 ms budget for the whole world; the daily
+water maps are 0.1 s of it, the rest is the per-tick senses and drinking. A two-year run of
+three seeds took 407 s against 243.
