@@ -1,10 +1,11 @@
 # Needs: hunger, thirst and the places they pull creatures to
 
 > **Status: in progress** (ADR 0026). Built: water on the map (§12 step 2) and thirst, the
-> brain's water senses and the satiated rest (step 3, §13). It ships **off by default**
-> (`[needs] enabled = false`): with it off every existing save and every M2–M11 result stays
-> as it is (N0, checked by hash). Not built yet: the four genes (step 4), memory, groups,
-> fights, climate.
+> brain's water senses and the satiated rest (step 3, §13); the four genes and their costs
+> (step 4, §14). It ships **off by default** (`[needs] enabled = false`): with it off every
+> existing save and every M2–M11 result stays as it is (N0, checked by hash). Not built
+> yet: memory, groups, fights, climate. N4 is not met and cannot be met as the island is
+> (§14).
 
 ## 1. Why
 
@@ -65,7 +66,8 @@ deficit rests or grazes where it is instead of roaming (§5).
   its meals in proportion to the diet gene: carnivores drink little, with no extra gene.
 - The sea is salt: it is not a source.
 
-**Genes** (new, each in [0, 1], each with a cost; the genome goes from 14 to about 19):
+**Genes** (new, each in [0, 1], each with a cost; the genome goes from 14 to 18 with the
+needs on, §14):
 
 | Gene | Meaning | Cost |
 |---|---|---|
@@ -125,9 +127,10 @@ shapes for the owner to choose from; the simulation of flight follows the choice
 - The water reserve is persisted as an **optional** key (fauna `water`, tally `thirst`),
   written only with the needs on and read as full when absent: no schema bump for step 3,
   so a world with the needs off is saved bit for bit as before (§13). The four genes of
-  step 4 change the genome and will need the bump, a migration and a frozen fixture. The
-  wire format (`protocol/schema.json`) has `thirst` as a cause of death; `water`, groups and
-  fights come later.
+  step 4 did not need the bump either: the genome is as wide as the world's needs say,
+  and a save's width is read from it (§14). The wire format (`protocol/schema.json`) has
+  `thirst` as a cause of death and, with the needs on, the four genes and `needs_config`
+  in the fauna message; `water`, groups and fights come later.
 - `phenotype.py` and the renderer's port stay in step (the cross-language fixture).
 - New random draws only from new streams in `rng.py`.
 - Lakes and springs are part of terrain generation and update on terrain ticks.
@@ -233,3 +236,87 @@ and routines (§6), not more rest. Three seeds are few: a 20-seed check belongs 
 world (10% more creatures alive), above M4.4's 600 ms budget for the whole world; the daily
 water maps are 0.1 s of it, the rest is the per-tick senses and drinking. A two-year run of
 three seeds took 407 s against 243.
+
+## 14. Step 4 as built (2026-11-12): the four genes and their costs
+
+**The genome** has 18 genes with `[needs] enabled = true`, 14 without (`genome.gene_count`;
+`NeedsGene` 14–17, after the body genes). Each needs gene acts as d = 2 × (gene − 0.5), in
+[−1, 1], so at 0.5 the body is the one of step 3 (every key in `default.toml`):
+
+| Gene | Gains (d > 0) | Pays | Default |
+|---|---|---|---|
+| `WATER_ECONOMY` | water drain × (1 − 0.5 d) | speed × (1 − 0.15 d); wait between broods × (1 + 0.3 d) | `economy_saving`, `economy_slowdown`, `economy_breed_delay` |
+| `RESERVE` | water and energy store × (1 + 0.4 d) | speed × (1 − 0.1 d); resting burn × (1 + 0.15 d) | `reserve_gain`, `reserve_slowdown`, `reserve_burn` |
+| `RANGE` | nothing yet (memory, step 5) | upkeep + 0.03 d | `cost_range` |
+| `GREGARIOUS` | nothing yet (groups, step 5) | upkeep + 0.03 d | `cost_gregarious` |
+
+Below 0.5 the trade is reversed (a thirsty, fast breeder; a lean, light runner). The crowding
+cost of §4 for `GREGARIOUS` waits for step 5: without a drive toward its kind a gregarious
+creature is no more crowded than another.
+
+- **Founders**: each new species draws the four as 0.5 + N(0, `founder_gene_spread` 0.05)
+  from the fauna stream (the genes' own), then its members spread round them by `[fauna]
+  founder_spread`. Mutation and crossover are the existing ones, over all 18 genes.
+- **Genetic distance** (mating and species): the body genes, `WATER_ECONOMY` and
+  `RESERVE` (`genome.DISTANCE_GENE_COUNT` 16); `RANGE` and `GREGARIOUS` do not count until
+  they act. It is the mean over the 16, so a body gene weighs 14/16 of what it did with
+  the needs off. Names come from the 14 body genes.
+- **Saves**: no schema bump. `gene_count` is saved only with the needs on; a save without it
+  has 14-gene genomes, which are read with the four at 0.5 (and a world loaded with the
+  needs off drops them). Species rows are read at their saved width and fitted the same
+  way. With the needs off nothing is saved or drawn that was not before.
+- **Renderer**: `phenotype.ts` computes the same values with the `[needs]` keys
+  (`NEEDS_CONFIG_KEYS`, sent as the fauna message's `needs_config` only with the needs on);
+  `phenotypes.json` keeps its 15 specimens and adds a `needs` block of 13 of 18 genes.
+
+**Acceptance, measured** (3 years × 3 seeds, office schedule, `--set needs.enabled=true`;
+then `tools.diagnose_life <run> --seed N --days 3` on the final save). Three runs:
+**A** the defaults; **B** stronger trade-offs (`economy_saving` 0.7, `economy_slowdown`
+0.25, `economy_breed_delay` 0.45, `reserve_gain` 0.6, `reserve_slowdown` 0.2,
+`reserve_burn` 0.25); **C** a control with every gene coefficient at 0: the genes are
+inherited and mutate but do nothing (step 3's physics over 3 years, pure drift). Founders
+land at year 1.23, 0.67 and 0.71 in all three, as in step 3; seeds 0, 1, 2:
+
+| ID | Band | A (default) | B (stronger) | C (genes inert) | Verdict (A) |
+|---|---|---|---|---|---|
+| N0 | unchanged | HEAD's hash: v13 + 3 days; new world, 400 and 520 days | — | — | PASS |
+| N1 | ≥ 0.25 | 0.17, 0.10, 0.15 | 0.17, 0.13, 0.26 | 0.16, 0.11, 0.25 | FAIL (0 of 3) |
+| N2 | ≥ 30% | 91%, 71%, 60% | 76%, 68%, 74% | 72%, 80%, 70% | PASS |
+| N3 | 25–50% | 59%, 58%, 43% | 57%, 60%, 36% | 52%, 53%, 43% | 1 of 3 |
+| N4 | ≥ 3 in ≥ 80% | 1, 1, 1 (span 0.24, 0.25, 0.30) | 2, 2, 1 (span 0.43, 0.48, 0.24) | 3, 1, 2 (span 0.69, 0.27, 0.58) | 0/3: FAIL; 3 seeds give no verdict |
+| N5 | < 20% | 0 of 3 | 0 of 3 | 0 of 3 | PASS (3 seeds only) |
+
+N4 here is the largest number of species (of those with at least 5 alive at the end of
+year 3) whose mean `WATER_ECONOMY` values are pairwise at least 0.3 apart; the span is the
+largest difference between two of them. N1 and N2 are read on the final save, a year
+later than §13's (which read 0.14, 0.16, 0.26 and 70–74% at year 2).
+
+**The genes' mean among the living** (A, at year 1.5 / 2 / 2.5 / 3; nothing lives before
+the founders):
+
+| Seed | `WATER_ECONOMY` | `RESERVE` | `RANGE` | `GREGARIOUS` |
+|---|---|---|---|---|
+| 0 | 0.53, 0.50, 0.54, 0.51 | 0.56, 0.53, 0.47, 0.48 | 0.46, 0.42, 0.41, 0.37 | 0.48, 0.44, 0.48, 0.56 |
+| 1 | 0.52, 0.54, 0.57, 0.66 | 0.48, 0.42, 0.36, 0.30 | 0.47, 0.41, 0.33, 0.39 | 0.52, 0.57, 0.58, 0.58 |
+| 2 | 0.57, 0.57, 0.53, 0.50 | 0.55, 0.51, 0.55, 0.45 | 0.46, 0.49, 0.51, 0.55 | 0.55, 0.54, 0.49, 0.40 |
+
+No gene runs to 0 or 1 in any seed of A or B: the costs are not lopsided. `RANGE` drifts
+down in two seeds (0.37, 0.39 at year 3), as a cost without a gain should, slowly enough
+that step 5 finds it alive. In seed 1 the island turns frugal and lean (`WATER_ECONOMY`
+0.66, `RESERVE` 0.30; a species at 0.09); in seeds 0 and 2 it stays near the centre.
+
+**What the control shows.** With the genes inert (C) the species spread *further* apart in
+`WATER_ECONOMY` than with the costs (A): drift alone gives spans of 0.27–0.69 and N4 = 3
+in one seed, while the costs, centred at 0.5, act as stabilising selection and pull every
+species toward one intermediate value. Stronger costs (B) widen the spread a little but do
+not reach 3 strategies. So N4 is not a sign of water strategies on this island, and
+raising the costs is not the lever: every place here has the same water (lakes and
+springs that never dry), so no species gains by being frugal where another gains by
+drinking freely. What should split strategies is water that differs from place to place
+and time to time: memory and travel (step 5) and droughts (step 6). Proposed for the owner,
+not applied: judge N4 against the inert control (species strategies beyond what drift
+gives), on 20 seeds, after step 6. The defaults stay A, the milder point; B is recorded.
+
+**Cost**: the genes add only phenotype arithmetic. Runs B and C, side by side, took 545 s
+and 540 s for 3 years × 3 seeds (A, beside the test suite, 622 s); no difference beyond
+the machine's load.

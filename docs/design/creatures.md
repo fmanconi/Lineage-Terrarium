@@ -29,6 +29,12 @@ count toward mate compatibility and genetic distance.
 
 With `learning = false` the three learning genes do nothing and cost nothing.
 
+**With `[needs] enabled`** (ADR 0026, `needs.md` §14) the genome has four more genes after
+these, 18 in all: `WATER_ECONOMY`, `RESERVE`, `RANGE` and `GREGARIOUS` (`NeedsGene`). Each
+acts as its distance from 0.5, where it changes nothing; `RANGE` and `GREGARIOUS` count
+neither toward mate compatibility nor toward the genetic distance, and no gene of the four
+gives a syllable of a name. With the needs off the genome stays the fourteen above.
+
 Sixteen-bit **rare-gene slots** are inherited bit by bit (each from one parent) and
 occasionally gained or lost at birth; eight of them carry the rare genes below (M7).
 
@@ -44,7 +50,9 @@ The renderer draws bodies from the same
 values: `renderer/src/creatures/phenotype.ts` is a port, held to the sim by the 15
 specimen genomes of `sim/tests/fixtures/phenotypes.json` with their expected values and
 the config they were computed with (R2). The keys the function reads are `CONFIG_KEYS`;
-a test fails if it reads any other, since the renderer would not have it.
+a test fails if it reads any other, since the renderer would not have it. With the needs
+on it reads `NEEDS_CONFIG_KEYS` of `[needs]` too, sent as the fauna message's
+`needs_config`, and the fixture's `needs` block holds 13 specimens of 18 genes.
 
 ## Brain
 
