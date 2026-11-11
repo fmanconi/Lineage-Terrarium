@@ -2,10 +2,10 @@
 
 > **Status: in progress** (ADR 0026). Built: water on the map (§12 step 2) and thirst, the
 > brain's water senses and the satiated rest (step 3, §13); the four genes and their costs
-> (step 4, §14). It ships **off by default** (`[needs] enabled = false`): with it off every
-> existing save and every M2–M11 result stays as it is (N0, checked by hash). Not built
-> yet: memory, groups, fights, climate. N4 is not met and cannot be met as the island is
-> (§14).
+> (step 4, §14); memory of places and travel, drought, groups and fights (step 5, §15). It
+> ships **off by default** (`[needs] enabled = false`): with it off every existing save and
+> every M2–M11 result stays as it is (N0, checked by hash). Not built yet: climate, the
+> renderer drawing the sim's groups and fights (step 6). N4 and N7 are not met (§14, §15).
 
 ## 1. Why
 
@@ -130,7 +130,10 @@ shapes for the owner to choose from; the simulation of flight follows the choice
   step 4 did not need the bump either: the genome is as wide as the world's needs say,
   and a save's width is read from it (§14). The wire format (`protocol/schema.json`) has
   `thirst` as a cause of death and, with the needs on, the four genes and `needs_config`
-  in the fauna message; `water`, groups and fights come later.
+  in the fauna message; step 5 adds `groups` to the creatures message, a `fight` event and
+the `fought` cause of death (§15). Step 5's state (memory, census, flight, fight
+cooldowns, the drought count, the next group id, a staged drought) is optional keys too,
+written only with the needs on: still no schema bump.
 - `phenotype.py` and the renderer's port stay in step (the cross-language fixture).
 - New random draws only from new streams in `rng.py`.
 - Lakes and springs are part of terrain generation and update on terrain ticks.
@@ -151,7 +154,7 @@ Baseline today: straightness 0.06–0.07; starvation 21–76% of deaths.
 | N7 | Groups found by the sim: share of creatures in a group of ≥ 3 | `[≥ 40%]` for gregarious species |
 | N8 | No fight lasts longer than the cooldown without a result | `[100%]` |
 
-N6 and N7 wait for §6–§8. If a band moves after a run, the report says why
+N6–N8 were first measured in step 5 (§15). If a band moves after a run, the report says why
 (`docs/decisions/`).
 
 ## 12. Order
@@ -320,3 +323,110 @@ gives), on 20 seeds, after step 6. The defaults stay A, the milder point; B is r
 **Cost**: the genes add only phenotype arithmetic. Runs B and C, side by side, took 545 s
 and 540 s for 3 years × 3 seeds (A, beside the test suite, 622 s); no difference beyond
 the machine's load.
+
+## 15. Step 5 as built (2026-11-12): memory and travel, drought, groups, fights
+
+Every key is in `default.toml` (`[needs]`, sections "Drought", "Memory", "Groups",
+"Fights"); with the needs off none of it runs, nothing new is saved and no draw is added.
+
+**Drought.** The weather tells the terrain each hour whether rain falls
+(`Terrain.note_weather`). Each dry hour adds to a count, each hour of rain takes
+`lake_refill_per_rain_hour` (240) away, so a spell of rain all but resets it. Past
+`lake_dry_after_days` (7) of dry days lakes lose `lake_dry_rate` (0.002) of depth a day,
+at most `lake_dry_max` (0.03), read once a day on the terrain tick: a lake shallower than
+`lake_min_depth` + the loss dries, a deeper one shrinks from its shore. Springs never dry.
+Lakes stand 0.02–0.06 deep (median 0.03–0.04, three islands at year 2), so a full drought
+leaves the deepest tenth to quarter of the lake cells. A first version (one dry day back
+per hour of rain, at most 0.05) let the count drift up under the island's own rain (22 dry
+days on one island at year 2) and emptied every lake in a dry summer. A `Drought(days)`
+input event stages one (no spell of rain begins); the island's weather never sends it.
+
+**Memory and travel (§6).** Each creature keeps up to `memory_slots_min` …
+`memory_slots_max` (1 … 5, the RANGE gene) places of fresh water it has seen, forgotten
+beyond `memory_cells` × (1 + `range_reach` × d) cells (60 at RANGE 0.5, 30–90 at the ends)
+or when it stands at one and finds no water to drink. Water seen within
+`memory_merge_cells` of a place is that place seen again; a new one takes an empty slot
+or the oldest. Thirsty with no water in sense, it travels to the nearest place it
+remembers: its WATER_X/Y sense points there and its heading is set to it, at
+`search_share` of full speed; with none it searches as in step 3. Newborns copy their
+mother's places. The sim has no travel order of its own: it moves the creature, and the
+renderer's `travel` mode (`motion.ts`) plays a sim position that runs ahead of the
+drawing, as before, so the wire carries nothing new for it.
+
+**Groups (§7).** After each daily species census, creatures of one species linked by
+steps of at most `group_link_cells` (4) form a group of at least `group_min_members` (2)
+(`species.find_groups`). A group keeps the id most of its members had, the largest groups
+first; newborns are in their mother's group until the next census. What groups give and
+cost: a threat sensed by a member is sensed by every member within `vigilance_cells` (6);
+a hunter's kill chance is × (1 + `pack_bonus` 0.25 × helpers), the helpers being its group's
+hunters within `pack_reach_cells` (3) of the prey, at most `pack_most` (3); beyond
+`drinkers_per_source` (3) on one water cell each drinks its share. GREGARIOUS steers a
+creature by `cohesion` (0.3) × d toward the nearest of its kind (the NEIGHBOUR sense) when
+it is further than `group_space_cells` (2), away from it below 0.5. On the wire: `groups`
+in the creatures message.
+
+**Fights (§7).** Adults of different species (by the census), neither the other's prey,
+within `fight_cells` (1.5) of each other, fight where both need the same thing: water
+both are below `rest_water_share` of, within `contest_cells` (3) of it, or food both are
+below `rest_energy_share` for, where they stand. ("Clearings" are read as food that both
+need: grazing ground with two hungry rivals; a clearing as such is not defined.) A side is
+the creature and its group's members within `side_cells` (4); strength the sum of attack
+and defence. The stronger side wins; a tie goes to the older leader, then to the one with
+more energy, then to the lower id: no fight ends without a winner. Every member pays
+`fight_cost` (0.03) of its energy capacity, the losers `fight_wound` (0.2) more and flee at
+full speed for `flee_hours` (2); a loser (or winner) left with no energy dies, cause
+`fought`. The same two sides (groups, or lone creatures) do not fight again within
+`fight_cooldown_days` (1). A fight is `CreaturesFought`; the chronicle tells it (kind
+`fight`, importance 2, 3 with 6 fighters or a death, once per pair of species a week); the
+wire carries a `fight` event with winners, losers and fallen. No draw is made.
+
+**Acceptance, measured** (2 years × 3 seeds, office schedule, `--set needs.enabled=true`;
+N1–N3, N7, N8 from `tools.diagnose_life <run> --seed N --days 3` on the final save, run
+`needs5-b`; N6 from `tools.fastforward --drought-day 600 --drought-days 30`, with and
+without `--drought-control`; seeds 0, 1, 2):
+
+| ID | Band | Step 3 (year 2) | Step 5 (default) | Verdict |
+|---|---|---|---|---|
+| N0 | unchanged | — | HEAD's state hash: v13 + 3 days, a new world after 400 days | PASS |
+| N1 | ≥ 0.25 | 0.14, 0.16, 0.26 | 0.14, 0.12, 0.23 | FAIL (0 of 3) |
+| N2 | ≥ 30% | 70%, 74%, 68% | 76%, 67%, 64% | PASS |
+| N3 | 25–50% | 53%, 49%, 38% | 59%, 49%, 39% | 2 of 3 |
+| N5 | < 20% | 0 of 3 | 0 of 3 worlds ended | PASS (3 seeds only) |
+| N6 | ≥ 10 cells in ≥ 60% | — | drought 22.9, 8.1, 11.2 (2 of 3, 67%); control 5.3, 3.7, 5.7 | PASS (3 seeds only) |
+| N7 | ≥ 40% (gregarious) | — | 0%, 15%, 10% (all creatures 10%, 8%, 21%) | FAIL |
+| N8 | 100% | — | 16 fights in the windows, all with a winner, none repeated within the cooldown | PASS |
+
+N6 is the shift of the largest species' centre (mean position) from the drought's first to
+its last day; the drought takes the lakes from 599, 598, 147 cells to 318, 75, 20, while
+in the control they grow to 879, 858, 238. **The control matters**: with the first drought
+version (which dried everything) the largest species moved 21, 23, 17 cells in the drought
+and 20, 21, 10 in the control: species' centres wander that far in a month anyway, and N6
+as written does not tell the drought apart. With the defaults above it does (2 of 3 against
+0 of 3); proposed for the owner: judge N6 against the same window without a drought, on
+20 seeds.
+
+N7: "gregarious species" are those whose members' mean GREGARIOUS is above 0.5; the share
+is the median over the 432 ticks of the window. Groups stay small: of all creatures 8–21%
+are in a group of 3 or more. GREGARIOUS drifts down (0.42–0.48 at year 2): what groups
+give does not pay for their costs on this island. Tried, every other key at its default:
+`cohesion` 1.5 → 5%, 6%, 12% of all creatures; 3.0 → 1%, 5%, 14% (a stronger cohesion
+pushes the many below 0.5 apart as hard as it draws the few above together);
+`cohesion` 1.5 with `group_link_cells` 6 → 12%, 13%, 28%. None reaches 40%; the defaults
+stay at the milder point and the band was not moved. What should move it: a benefit of the
+group large enough to be selected (vigilance today only copies a threat sense; nothing
+protects a prey in a group), or founders landing gregarious. That is a choice of design for
+the owner, not a tuning.
+
+N1 does not move: travel to remembered water happens in 0.2–1% of the ticks (water is
+mostly within the 24 cells it senses), so memory changes little where it was meant to.
+With memory in, `water_sense_cells` could shrink toward the sense range (§13) so that
+memory carries the commute; not tried here, it would change step 3's measured balance.
+
+Fights: about 250–1400 over the inhabited part of the run, 2–4% of all deaths `fought`
+(seeds 0, 1, 2: 15, 107, 73 of 2654, 4948, 3422). A pair fighting again only after a day
+also means no fight can go on past it (N8 holds by construction; tested in
+`test_needs_places.py`).
+
+**Cost**: about 530 ms per sim-day on the PC with the run alone (needs5-a, step 3 was
+about 700 on another load), 590–680 ms with three runs side by side; within M4.4's 600 ms
+alone. A two-year run of three seeds took 265 s alone.
