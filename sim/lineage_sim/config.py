@@ -741,6 +741,16 @@ class NeedsConfig:
     rest_energy_share: float = 0.55
     rest_water_share: float = 0.5
     rest_still_below: float = 0.5
+    # The needs' genes (step 4): each acts as d = 2 × (gene - 0.5), in [-1, 1].
+    founder_gene_spread: float = 0.05
+    economy_saving: float = 0.5
+    economy_slowdown: float = 0.15
+    economy_breed_delay: float = 0.3
+    reserve_gain: float = 0.4
+    reserve_slowdown: float = 0.1
+    reserve_burn: float = 0.15
+    cost_range: float = 0.03
+    cost_gregarious: float = 0.03
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -755,6 +765,12 @@ class NeedsConfig:
             check(getattr(self, name) >= 0, f"{name} must not be negative")
         for name in ("thirst_share", "rest_energy_share", "rest_water_share"):
             check(0 < getattr(self, name) <= 1, f"{name} must be in (0, 1]")
+        # A gene at either end must leave a drain, a speed and a reserve above zero.
+        for name in ("economy_saving", "economy_slowdown", "reserve_gain", "reserve_slowdown",
+                     "economy_breed_delay", "reserve_burn"):  # fmt: skip
+            check(0 <= getattr(self, name) < 1, f"{name} must be in [0, 1)")
+        for name in ("founder_gene_spread", "cost_range", "cost_gregarious"):
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
         check(self.lake_min_depth > 0, "lake_min_depth must be positive")
         check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
         check(self.spring_spacing_cells >= 1, "spring_spacing_cells must be at least 1")

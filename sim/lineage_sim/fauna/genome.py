@@ -41,18 +41,63 @@ class Gene(IntEnum):
 GENE_COUNT = len(Gene)
 
 
+class NeedsGene(IntEnum):
+    """The needs' genes (ADR 0026, needs §4), after the body genes: a genome has them only
+    in a world with ``[needs] enabled``. Each is in [0, 1] and acts on the body only as its
+    distance from NEEDS_GENE_NEUTRAL, so at that value a creature is the one it would be
+    without them."""
+
+    WATER_ECONOMY = 14  # 0 drinks a lot … 1 frugal; frugal is slower and breeds slower
+    RESERVE = 15  # a larger store of water and fat; heavier: slower, a higher basal burn
+    RANGE = 16  # home range and memory of places (needs §6, step 5); brain upkeep
+    GREGARIOUS = 17  # how strongly it seeks its own kind (needs §7, step 5); its upkeep
+
+
+NEEDS_GENE_COUNT = GENE_COUNT + len(NeedsGene)
+# The value at which a needs gene changes nothing: the founders' centre, and what a save
+# written without the genes reads them as.
+NEEDS_GENE_NEUTRAL = 0.5
+# Genes that count in the genetic distance (mating and species): the body genes and, with
+# the needs, the two that mark a water strategy. RANGE and GREGARIOUS do not count until
+# they act (step 5). They are the genome's first columns, so a slice takes them.
+DISTANCE_GENE_COUNT = GENE_COUNT + 2
+assert NeedsGene.RESERVE < DISTANCE_GENE_COUNT <= NeedsGene.RANGE
+
+
+def gene_count(needs_on: bool) -> int:
+    """Width of a genome: GENE_COUNT, or NEEDS_GENE_COUNT with the needs on."""
+    return NEEDS_GENE_COUNT if needs_on else GENE_COUNT
+
+
+def fit_width(genes: Genes, width: int) -> Genes:
+    """``genes`` with ``width`` columns: the needs' genes added at their neutral value, or
+    dropped. A genome already that wide is returned as it is."""
+    if genes.shape[1] == width:
+        return genes
+    if genes.shape[1] > width:
+        return np.ascontiguousarray(genes[:, :width]).astype(np.float32)
+    extra = np.full((genes.shape[0], width - genes.shape[1]), NEEDS_GENE_NEUTRAL, np.float32)
+    return np.concatenate([genes, extra], axis=1).astype(np.float32)
+
+
 def random_genes(rng: Generator, count: int) -> Genes:
     return rng.random((count, GENE_COUNT)).astype(np.float32)
 
 
+def _counted(genes: Genes) -> Genes:
+    return genes[..., :DISTANCE_GENE_COUNT]
+
+
 def distance(a: Genes, b: Genes) -> NDArray[np.float32]:
-    """Mean absolute difference per gene between matching rows of ``a`` and ``b``."""
-    return np.abs(a - b).mean(axis=-1).astype(np.float32)
+    """Mean absolute difference per gene between matching rows of ``a`` and ``b``, over
+    the genes that count (DISTANCE_GENE_COUNT: with the needs, not RANGE nor GREGARIOUS)."""
+    return np.abs(_counted(a) - _counted(b)).mean(axis=-1).astype(np.float32)
 
 
 def distance_matrix(genes: Genes) -> NDArray[np.float32]:
     """Genetic distance between every pair of creatures, shape (n, n)."""
-    return np.abs(genes[:, None, :] - genes[None, :, :]).mean(axis=-1).astype(np.float32)
+    counted = _counted(genes)
+    return np.abs(counted[:, None, :] - counted[None, :, :]).mean(axis=-1).astype(np.float32)
 
 
 def crossover(

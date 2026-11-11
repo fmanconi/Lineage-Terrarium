@@ -969,6 +969,31 @@ landing_water_cells = 6.0
 rest_energy_share = 0.55
 rest_water_share = 0.5
 rest_still_below = 0.5
+# --- The needs' genes (§4, step 4) ---
+# With the needs on the genome has four more genes, WATER_ECONOMY, RESERVE, RANGE and
+# GREGARIOUS, each in [0, 1]. Each acts through d = 2 × (gene - 0.5), in [-1, 1]: at 0.5 a
+# creature is the one it would be without them (a save written without the genes reads them
+# as 0.5), above it gains one way and pays another, below the reverse.
+# A new species lands with each needs gene at 0.5 + a normal draw of this spread (one draw
+# per species), then its members spread round it as for every gene ([fauna] founder_spread).
+founder_gene_spread = 0.05
+# WATER_ECONOMY: water drain × (1 - economy_saving × d); land and swim speed ×
+# (1 - economy_slowdown × d); the wait between broods ([fauna] repro_cooldown_days) ×
+# (1 + economy_breed_delay × d). At 1 a creature burns half the water, is 15% slower and
+# waits 30% longer to breed; at 0 the reverse.
+economy_saving = 0.5
+economy_slowdown = 0.15
+economy_breed_delay = 0.3
+# RESERVE: water and energy capacity × (1 + reserve_gain × d) (water and fat); speed ×
+# (1 - reserve_slowdown × d) (the weight carried); resting burn × (1 + reserve_burn × d).
+reserve_gain = 0.4
+reserve_slowdown = 0.1
+reserve_burn = 0.15
+# RANGE and GREGARIOUS: brain upkeep added to the resting burn's upkeep sum, as the body
+# genes' costs ([fauna] cost_learning): + cost × d. They act only from step 5 (memory of
+# places, groups); until then they are cost alone, kept small.
+cost_range = 0.03
+cost_gregarious = 0.03
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).
