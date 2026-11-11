@@ -239,7 +239,10 @@ def form_bias(world: World) -> tuple[float, float]:
 
     def innate(sense_x: int) -> np.ndarray:
         # Mean of the two direct weights a gain on this sense adds to (x from x, y from y).
-        return (weights[:, sense_x] + weights[:, brain.SENSE_COUNT + sense_x + 1]) / 2.0
+        senses = brain.senses_of(weights)
+        x_from_x = brain.direct_index(senses, 0, sense_x)
+        y_from_y = brain.direct_index(senses, 1, sense_x + 1)
+        return (weights[:, x_from_x] + weights[:, y_from_y]) / 2.0
 
     inherited = innate(int(Sense.LOW_X)) - innate(int(Sense.WOODY_X))
     learned = fauna.learned[grazer, _LOW_GAIN] - fauna.learned[grazer, _WOODY_GAIN]
@@ -460,6 +463,13 @@ class Probes:
             "generation": float(fauna.generation.mean()) if n else np.nan,
             "diet_fit": diet_fit(world) if n else np.nan,
         }
+        if fauna.needs is not None:
+            # Needs (ADR 0026): columns only in runs with them on.
+            row["deaths_thirst"] = float(tally.thirst)
+            row["deaths_burnt"] = float(tally.burnt)
+            share = fauna.water / np.maximum(fauna.water_capacity, 1e-9)
+            row["water_share"] = float(share.mean()) if n else np.nan
+            row["resting_share"] = float(fauna.resting.mean()) if n else np.nan
         row["form_bias_inherited"], row["form_bias_learned"] = (
             form_bias(world) if n else (np.nan, np.nan)
         )

@@ -13,7 +13,12 @@ fauna tick (10 sim-minutes) at a time, and prints:
   still.
 * **who dies**: the age (as a share of lifespan) and the energy (as a share of capacity)
   of every creature that left the world, so "starved" can be split into the young and the
-  grown.
+  grown; and the causes of death, in the window and since the world began (N3 of
+  ``docs/design/needs.md``: thirst and starvation over all deaths).
+* **rest of the satiated** (N2): of the ticks in which a creature was satiated, the share
+  it stood still. With the needs on, satiated is the sim's own flag (energy and water above
+  ``[needs] rest_*_share``); with them off, energy above ``rest_energy_share`` alone, so a
+  world without needs gives the baseline.
 
 Read-only: nothing is written but the printed report.
 """
@@ -25,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 from lineage_sim.config import parse_config
+from lineage_sim.events import CreaturesDied
 from lineage_sim.state import io
 from lineage_sim.world import World
 
@@ -46,8 +52,32 @@ def main() -> None:
     ticks = int(args.days * 86400 / TICK_S)
     trail: dict[int, list[tuple[float, float]]] = {}
     last_seen: dict[int, tuple[float, float, float]] = {}  # id -> life share, energy share, adult
+    causes: dict[str, int] = {}
+    sated_ticks = sated_still = all_ticks = 0
+    before = fauna.positions.copy(), fauna.ids.copy()
     for _ in range(ticks):
-        world.step(TICK_S)
+        for output in world.step(TICK_S):
+            if isinstance(output, CreaturesDied):
+                for cause in output.causes:
+                    causes[cause] = causes.get(cause, 0) + 1
+        # Satiated in the tick just stepped, and whether it moved in it.
+        if fauna.needs is not None:
+            sated = fauna.resting
+        else:
+            share = config.needs.rest_energy_share
+            sated = fauna.energy >= np.float32(share) * fauna.body.capacity
+        was = dict(zip(before[1].tolist(), before[0], strict=True))
+        moved = np.array(
+            [
+                float(np.hypot(*(fauna.positions[k] - was[i]))) if i in was else np.nan
+                for k, i in enumerate(fauna.ids.tolist())
+            ]
+        )
+        known = ~np.isnan(moved)
+        all_ticks += int(known.sum())
+        sated_ticks += int((sated & known).sum())
+        sated_still += int((sated & known & (np.nan_to_num(moved, nan=1.0) < 0.02)).sum())
+        before = fauna.positions.copy(), fauna.ids.copy()
         ids = fauna.ids.tolist()
         pos = fauna.positions
         life = fauna.age_hours / fauna.body.lifespan_h
@@ -101,6 +131,27 @@ def main() -> None:
             f"with energy under 10% at the last sight: {(energy[adult] < 0.1).sum()}"
         )
         print(f"  last energy share, all: median {np.median(energy):.2f}")
+    if causes:
+        total = sum(causes.values())
+        shares = ", ".join(f"{k} {v} ({v / total:.0%})" for k, v in sorted(causes.items()))
+        need = causes.get("starved", 0) + causes.get("thirst", 0)
+        print(f"causes in the window: {shares}; thirst + starved {need / total:.0%} (N3)")
+    tally = fauna.tally
+    if tally.deaths:
+        need = (tally.starved + tally.thirst) / tally.deaths
+        print(
+            f"since the world began: {tally.deaths} deaths, starved {tally.starved}, "
+            f"thirst {tally.thirst}, old age {tally.old_age}, killed {tally.killed}, "
+            f"drowned {tally.drowned}, burnt {tally.burnt}; thirst + starved {need:.0%} (N3)"
+        )
+    if sated_ticks:
+        print(
+            f"satiated: {sated_ticks / max(all_ticks, 1):.0%} of creature-ticks; "
+            f"standing still in {sated_still / sated_ticks:.0%} of them (N2)"
+        )
+    if fauna.needs is not None and fauna.count:
+        water = fauna.water / fauna.water_capacity
+        print(f"water share of the living now: median {np.median(water):.2f}")
     energy_now = fauna.energy / fauna.body.capacity
     print(
         f"energy share of the living now: median {np.median(energy_now):.2f}, "

@@ -54,7 +54,8 @@ def test_a_widened_brain_steers_as_before_while_it_feels_no_thirst() -> None:
         brain.think(wide, wide_senses), brain.think(weights, senses), rtol=1e-6, atol=1e-6
     )
     assert (brain.narrow(wide) == weights).all()
-    assert brain.narrow(weights) is weights and brain.widen(wide) is wide
+    assert brain.narrow(weights) is weights
+    assert brain.widen(wide) is wide
 
 
 def test_learned_gains_land_on_the_same_senses_in_both_brains() -> None:
@@ -108,14 +109,16 @@ def test_the_map_of_the_water_is_read_once_per_water(needs: NeedsConfig, config:
 # -- thirst and drinking --
 
 
-def test_far_from_water_a_creature_dies_of_thirst(config: Config, needs: NeedsConfig) -> None:
-    site = Site(config, needs=needs, pond=POND)
-    ids = site.add(GRAZER, [(55.0, 3.0)], water_share=0.05)  # far from the pond
+def test_without_water_a_creature_dies_of_thirst(config: Config, needs: NeedsConfig) -> None:
+    site = Site(config, needs=needs, biomass=0.0)  # no water, no fresh plants to chew
+    ids = site.add(GRAZER, [(30.0, 20.0)], water_share=0.05)
     outputs = site.run(12.0)
     assert site.alive(ids) == 0
     died = [o for o in outputs if isinstance(o, CreaturesDied)]
-    assert died and died[0].causes == ("thirst",)
-    assert site.fauna.tally.thirst == 1 and site.fauna.tally.deaths == 1
+    assert died
+    assert died[0].causes == ("thirst",)
+    assert site.fauna.tally.thirst == 1
+    assert site.fauna.tally.deaths == 1
     assert site.fauna.tally.starved == 0
 
 
@@ -147,7 +150,8 @@ def test_the_water_sense_is_felt_only_when_thirsty(config: Config, needs: NeedsC
     wide = fauna._sense_needs(senses)  # pyright: ignore[reportPrivateUsage]
     assert wide.shape == (2, brain.NEEDS_SENSE_COUNT)
     np.testing.assert_allclose(wide[:, brain.Sense.WATER], [0.9, 0.1], atol=1e-6)
-    assert wide[0, brain.Sense.WATER_X] == 0.0 and wide[0, brain.Sense.WATER_Y] == 0.0
+    assert wide[0, brain.Sense.WATER_X] == 0.0
+    assert wide[0, brain.Sense.WATER_Y] == 0.0
     assert wide[1, brain.Sense.WATER_X] < -0.5  # the pond lies west
     urgency = 1.0 - 0.1 / needs.thirst_share
     pull = np.hypot(wide[1, brain.Sense.WATER_X], wide[1, brain.Sense.WATER_Y])
@@ -206,7 +210,8 @@ def test_a_resting_creature_still_goes_to_a_mate(config: Config, needs: NeedsCon
     site.add(GRAZER, [(38.0, 10.0), (44.0, 10.0)], energy_share=0.95, idle_days=3.0)
     fauna = site.fauna
     site.run(1.0 / 6.0)  # one tick
-    assert fauna.count == 2 and fauna.resting.all()
+    assert fauna.count == 2
+    assert fauna.resting.all()
     site.run(1.0)
     if fauna.tally.births == 0:
         apart = float(np.hypot(*(fauna.positions[0] - fauna.positions[1])))
@@ -231,7 +236,8 @@ def test_off_the_world_is_saved_as_before(config: Config, default_config_text: s
         world.step(DAY_S)
     assert worlds[0].state_hash() == worlds[1].state_hash()
     fauna = worlds[0].fauna.get_state()
-    assert "water" not in fauna and "thirst" not in fauna["tally"]
+    assert "water" not in fauna
+    assert "thirst" not in fauna["tally"]
     assert set(fauna) == set(state.subsystems["fauna"])
     assert fauna["weights"].shape[1] == brain.WEIGHT_COUNT
 
@@ -252,14 +258,15 @@ def test_an_old_save_loads_with_the_needs_on(config: Config) -> None:
     assert (fauna.weights[:, new] == 0.0).all()  # new senses, zero weights
     world.step(DAY_S)
     saved = world.fauna.get_state()
-    assert "water" in saved and "thirst" in saved["tally"]
+    assert "water" in saved
+    assert "thirst" in saved["tally"]
     again = World.restore(_on(config), world.snapshot())
     assert again.state_hash() == world.state_hash()
 
 
 def test_two_runs_with_the_needs_on_are_the_same(config: Config) -> None:
     state = io.loads((FIXTURES / "v13.lzma").read_bytes())
-    hashes = []
+    hashes: list[str] = []
     for _ in range(2):
         world = World.restore(_on(config), state)
         world.step(2 * DAY_S)
