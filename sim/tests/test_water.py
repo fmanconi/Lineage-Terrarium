@@ -108,14 +108,22 @@ def _world(config: Config, enabled: bool) -> World:
     return world
 
 
-def test_off_there_is_no_water_and_the_world_is_unchanged(config: Config) -> None:
-    off, on = _world(config, False), _world(config, True)
+def test_off_there_is_no_water_and_the_world_is_unchanged(
+    config: Config, default_config_text: str
+) -> None:
+    without = (
+        default_config_text.split("[needs]")[0]
+        + "[schedule]"
+        + default_config_text.split("[schedule]")[1]
+    )
+    off, absent = _world(config, False), _world(parse_config(without), False)
     assert not off.terrain.lakes.any()
     assert len(off.terrain.springs) == 0
-    for world in (off, on):
+    for world in (off, absent):
         world.step(5 * DAY_S)
-    # Turning the water on changes nothing about the world itself, only what can be asked.
-    assert on.state_hash() == off.state_hash()
+    # With the needs off, the section changes nothing about the world. (With them on, the
+    # fauna saves its water from the start: test_needs.py.)
+    assert absent.state_hash() == off.state_hash()
 
 
 def test_on_the_island_has_lakes_and_springs_that_follow_the_ground(config: Config) -> None:

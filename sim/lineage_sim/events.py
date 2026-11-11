@@ -149,8 +149,8 @@ class CreaturesArrived(OutputEvent):
 class CreaturesDied(OutputEvent):
     """Creatures died in one tick (R5: the scene shows each death by its cause). Each id in
     ``ids`` died of the cause at the same place in ``causes``: ``starved``, ``old_age``,
-    ``killed`` (by a hunter), ``drowned``, ``burnt`` or ``blast`` (a meteor, or a cone or
-    crater rising under it)."""
+    ``killed`` (by a hunter), ``drowned``, ``burnt``, ``blast`` (a meteor, or a cone or
+    crater rising under it) or ``thirst`` (needs, ADR 0026: only with them on)."""
 
     ids: tuple[int, ...]
     causes: tuple[str, ...]

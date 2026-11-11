@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 from lineage_sim import clock
-from lineage_sim.config import Config, FaunaConfig
+from lineage_sim.config import Config, FaunaConfig, NeedsConfig
 from lineage_sim.events import OutputEvent
 from lineage_sim.fauna import brain
 from lineage_sim.fauna.genome import Gene
@@ -56,6 +56,8 @@ class Site:
         fauna: FaunaConfig | None = None,
         fire: bool = False,
         seed: int = 1,
+        needs: NeedsConfig | None = None,
+        pond: tuple[slice, slice] | None = None,
     ) -> None:
         self.config = config
         # No strangers unless a test asks for them.
@@ -63,7 +65,12 @@ class Site:
         height = np.full((ROWS, COLUMNS), SEA + 0.10, dtype=np.float32)
         if water_from is not None:
             height[:, water_from:] = SEA - 0.2
-        self.terrain = Terrain(replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS))
+        if pond is not None:
+            height[pond] = SEA + 0.05  # a bowl in the land: a lake with the needs on
+        self.needs = needs
+        self.terrain = Terrain(
+            replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS), needs
+        )
         self.terrain.set_state(
             {
                 "height": height,
@@ -82,7 +89,7 @@ class Site:
         self.flora.set_state(state)
         # A fire on the site when a test asks for one (R4: it burns the creatures in it).
         self.fire = Wildfire(config.flora, self.flora, self.terrain) if fire else None
-        self.fauna = Fauna(self.cfg, self.terrain, self.flora, self.fire)
+        self.fauna = Fauna(self.cfg, self.terrain, self.flora, self.fire, needs)
         self.rng = Generator(PCG64(seed))
         self.t_ms = 0
 
@@ -95,6 +102,7 @@ class Site:
         age_days: float = 20.0,
         idle_days: float = 0.0,
         slots: int = 0,
+        water_share: float = 1.0,
     ) -> NDArray[np.int64]:
         """Put creatures with ``genome`` (and rare genes ``slots``) at ``positions``;
         returns their ids."""
@@ -104,7 +112,7 @@ class Site:
         state = self.fauna.get_state()
         body = body_of(self.cfg, genes, rare)
         ids = np.arange(state["next_id"], state["next_id"] + count, dtype=np.int64)
-        weights = brain.founder_weights(Generator(PCG64(7)), self.cfg, genes)
+        weights = brain.founder_weights(Generator(PCG64(7)), self.cfg, genes, self.needs)
         extra: dict[str, Any] = {
             "positions": np.array(positions, dtype=np.float32),
             "energy": energy_share * body.capacity,
@@ -130,6 +138,9 @@ class Site:
             "gut_rare": np.zeros(count, dtype=np.uint8),
             "gut_h": np.full(count, -1.0, dtype=np.float32),
         }
+        if "water" in state:  # the needs are on
+            per_mass = 0.0 if self.needs is None else self.needs.water_per_mass
+            extra["water"] = (water_share * per_mass * body.mass).astype(np.float32)
         for key, value in extra.items():
             state[key] = np.concatenate([state[key], value])
         state["ancestors"] = np.concatenate([state["ancestors"], genes_of(genome)])

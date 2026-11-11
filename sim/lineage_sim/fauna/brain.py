@@ -18,6 +18,13 @@ REINFORCE: noise is added to the steering drive, an eligibility trace accumulate
 proportion to how much better than usual the creature is doing (its reward minus a
 running baseline). Learned gains are kept apart from the innate weights and are not
 inherited.
+
+Needs (ADR 0026): with ``[needs] enabled`` the brain has three more inputs, ``WATER`` and
+``WATER_X/Y``, after the 22 it always had (`NEEDS_SENSE_COUNT` instead of `SENSE_COUNT`). The
+layout of the weights follows the number of senses, so every function here reads it from
+the arrays it is given; a world with the needs off keeps its 22-sense brains bit for bit.
+`widen` gives an old brain the new inputs with zero weights (`narrow` takes them away).
+Thirst is not a learned gain: the learned arrays keep their size.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ import numpy as np
 from numpy.random import Generator
 from numpy.typing import NDArray
 
-from lineage_sim.config import FaunaConfig
+from lineage_sim.config import FaunaConfig, NeedsConfig
 from lineage_sim.fauna.genome import Gene, Genes, Weights
 
 
@@ -58,16 +65,34 @@ class Sense(IntEnum):
     WOODY_Y = 19
     CARRION_X = 20  # where there is more carrion (remains of the dead) to scavenge
     CARRION_Y = 21
+    # Needs (ADR 0026), only in brains of a world with [needs] enabled:
+    WATER = 22  # water reserve as a share of capacity
+    WATER_X = 23  # way to the nearest fresh water in sense range, × thirst's urgency
+    WATER_Y = 24
 
 
-SENSE_COUNT = len(Sense)
+SENSE_COUNT = 22  # the senses every brain has
+NEEDS_SENSE_COUNT = len(Sense)  # with the needs on
 HIDDEN = 8
 OUTPUTS = 2  # steering x, y
 
-_DIRECT = SENSE_COUNT * OUTPUTS
-_HIDDEN_W = SENSE_COUNT * HIDDEN
-_OUT_W = HIDDEN * OUTPUTS
-WEIGHT_COUNT = _DIRECT + _HIDDEN_W + HIDDEN + _OUT_W + OUTPUTS
+
+def weight_count(senses: int) -> int:
+    """Weights of a brain with ``senses`` inputs."""
+    return senses * OUTPUTS + senses * HIDDEN + HIDDEN + HIDDEN * OUTPUTS + OUTPUTS
+
+
+def senses_of(weights: NDArray[np.float32]) -> int:
+    """How many inputs the brains in ``weights`` (one row each) take."""
+    width = int(weights.shape[1])
+    for senses in (SENSE_COUNT, NEEDS_SENSE_COUNT):
+        if weight_count(senses) == width:
+            return senses
+    raise ValueError(f"no brain has {width} weights")
+
+
+WEIGHT_COUNT = weight_count(SENSE_COUNT)
+NEEDS_WEIGHT_COUNT = weight_count(NEEDS_SENSE_COUNT)
 # Directional senses whose gains are learned during life, by their x component (the y
 # component is the next sense).
 FOLLOWED = (Sense.FOOD_X, Sense.PREY_X, Sense.THREAT_X, Sense.MATE_X, Sense.LAND_X,
@@ -75,9 +100,13 @@ FOLLOWED = (Sense.FOOD_X, Sense.PREY_X, Sense.THREAT_X, Sense.MATE_X, Sense.LAND
 LEARNED_COUNT = len(FOLLOWED)
 _FOLLOW_X = np.array(FOLLOWED, dtype=np.intp)
 _FOLLOW_Y = _FOLLOW_X + 1
-# Positions of the matching direct weights: steering x from sense x, y from sense y.
-_GAIN_X = _FOLLOW_X
-_GAIN_Y = SENSE_COUNT + _FOLLOW_Y
+
+
+def direct_index(senses: int, output: int, sense: int) -> int:
+    """Column of the direct weight from ``sense`` to steering ``output`` (0 x, 1 y) in a
+    brain of ``senses`` inputs."""
+    return output * senses + sense
+
 
 Senses = NDArray[np.float32]  # shape (creatures, SENSE_COUNT)
 Learned = NDArray[np.float32]  # shape (creatures, LEARNED_COUNT)
@@ -90,10 +119,12 @@ def steer(weights: Weights, senses: Senses) -> NDArray[np.float32]:
 
 def think(weights: Weights, senses: Senses) -> NDArray[np.float32]:
     """The steering drive before squashing, shape (creatures, 2)."""
-    n = weights.shape[0]
-    cuts = np.cumsum([_DIRECT, _HIDDEN_W, HIDDEN, _OUT_W])
-    direct = weights[:, : cuts[0]].reshape(n, OUTPUTS, SENSE_COUNT)
-    hidden_w = weights[:, cuts[0] : cuts[1]].reshape(n, HIDDEN, SENSE_COUNT)
+    n, s = weights.shape[0], int(senses.shape[1])
+    if weights.shape[1] != weight_count(s):
+        raise ValueError(f"{weights.shape[1]} weights do not fit {s} senses")
+    cuts = np.cumsum([s * OUTPUTS, s * HIDDEN, HIDDEN, HIDDEN * OUTPUTS])
+    direct = weights[:, : cuts[0]].reshape(n, OUTPUTS, s)
+    hidden_w = weights[:, cuts[0] : cuts[1]].reshape(n, HIDDEN, s)
     hidden_b = weights[:, cuts[1] : cuts[2]]
     out_w = weights[:, cuts[2] : cuts[3]].reshape(n, OUTPUTS, HIDDEN)
     out_b = weights[:, cuts[3] :]
@@ -104,9 +135,10 @@ def think(weights: Weights, senses: Senses) -> NDArray[np.float32]:
 
 def with_learned(weights: Weights, learned: Learned) -> Weights:
     """The weights a creature steers by: innate plus its learned gains."""
+    s = senses_of(weights)
     effective = weights.copy()
-    effective[:, _GAIN_X] += learned
-    effective[:, _GAIN_Y] += learned
+    effective[:, _FOLLOW_X] += learned
+    effective[:, s + _FOLLOW_Y] += learned
     return effective
 
 
@@ -175,12 +207,16 @@ def learn(
     return np.clip(keep * learned + step, -limit, limit).astype(np.float32)
 
 
-def founder_weights(rng: Generator, cfg: FaunaConfig, genes: Genes) -> Weights:
+def founder_weights(
+    rng: Generator, cfg: FaunaConfig, genes: Genes, needs: NeedsConfig | None = None
+) -> Weights:
     """Brains of creatures arriving from elsewhere: instincts that fit their body, plus
-    small random weights everywhere else."""
+    small random weights everywhere else. With ``needs`` on, the brain has the water senses
+    and the instinct to go to water when thirsty."""
     n = genes.shape[0]
-    weights = rng.normal(0.0, cfg.founder_brain_sigma, (n, WEIGHT_COUNT)).astype(np.float32)
-    direct = weights[:, :_DIRECT].reshape(n, OUTPUTS, SENSE_COUNT).copy()
+    s = NEEDS_SENSE_COUNT if needs is not None and needs.enabled else SENSE_COUNT
+    weights = rng.normal(0.0, cfg.founder_brain_sigma, (n, weight_count(s))).astype(np.float32)
+    direct = weights[:, : s * OUTPUTS].reshape(n, OUTPUTS, s).copy()
     diet, aquatic = genes[:, Gene.DIET], genes[:, Gene.AQUATIC]
     instincts = (
         (Sense.FOOD_X, Sense.FOOD_Y, cfg.instinct_food * (1.0 - diet)),
@@ -193,8 +229,48 @@ def founder_weights(rng: Generator, cfg: FaunaConfig, genes: Genes) -> Weights:
         # Keep some distance from the nearest of its kind, so a group spreads over its food.
         (Sense.NEIGHBOUR_X, Sense.NEIGHBOUR_Y, np.full(n, -cfg.instinct_space)),
     )
+    if needs is not None and s == NEEDS_SENSE_COUNT:
+        # Go to water when thirsty (the sense is 0 when it is not).
+        instincts += ((Sense.WATER_X, Sense.WATER_Y, np.full(n, needs.instinct_water)),)
     for sense_x, sense_y, strength in instincts:
         direct[:, 0, sense_x] += strength
         direct[:, 1, sense_y] += strength
-    weights[:, :_DIRECT] = direct.reshape(n, _DIRECT)
+    weights[:, : s * OUTPUTS] = direct.reshape(n, s * OUTPUTS)
     return weights
+
+
+def _blocks(weights: Weights, s: int) -> tuple[Weights, Weights, Weights]:
+    """The weights cut into direct (n, OUTPUTS, s), hidden (n, HIDDEN, s) and the rest."""
+    n = weights.shape[0]
+    direct = weights[:, : s * OUTPUTS].reshape(n, OUTPUTS, s)
+    hidden = weights[:, s * OUTPUTS : s * (OUTPUTS + HIDDEN)].reshape(n, HIDDEN, s)
+    return direct, hidden, weights[:, s * (OUTPUTS + HIDDEN) :]
+
+
+def widen(weights: Weights) -> Weights:
+    """Brains of 22 senses given the needs' senses with zero weights: they steer exactly
+    as before until thirst is felt, and then only as far as evolution teaches them."""
+    if senses_of(weights) == NEEDS_SENSE_COUNT:
+        return weights
+    n = weights.shape[0]
+    direct, hidden, rest = _blocks(weights, SENSE_COUNT)
+    wide_direct = np.zeros((n, OUTPUTS, NEEDS_SENSE_COUNT), dtype=np.float32)
+    wide_hidden = np.zeros((n, HIDDEN, NEEDS_SENSE_COUNT), dtype=np.float32)
+    wide_direct[:, :, :SENSE_COUNT] = direct
+    wide_hidden[:, :, :SENSE_COUNT] = hidden
+    parts = (wide_direct.reshape(n, -1), wide_hidden.reshape(n, -1), rest)
+    return np.concatenate(parts, axis=1).astype(np.float32)
+
+
+def narrow(weights: Weights) -> Weights:
+    """Brains with the needs' senses without them (a world loaded with the needs off)."""
+    if senses_of(weights) == SENSE_COUNT:
+        return weights
+    n = weights.shape[0]
+    direct, hidden, rest = _blocks(weights, NEEDS_SENSE_COUNT)
+    parts = (
+        direct[:, :, :SENSE_COUNT].reshape(n, -1),
+        hidden[:, :, :SENSE_COUNT].reshape(n, -1),
+        rest,
+    )
+    return np.concatenate(parts, axis=1).astype(np.float32)

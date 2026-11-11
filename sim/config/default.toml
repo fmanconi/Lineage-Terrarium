@@ -919,6 +919,39 @@ spring_spacing_cells = 16
 # ... between these shares of the island's highest ground above the sea (0 shore, 1 peak).
 spring_low = 0.15
 spring_high = 0.8
+# --- Thirst (docs/design/needs.md §4) ---
+# Every creature carries a water reserve of water_per_mass × mass (water units); it is born
+# with it full and dies of thirst when it reaches 0.
+water_per_mass = 1.0
+# Drain per hour at rest = water_rate × mass^[fauna] metabolic_exponent (water units): a
+# resting creature of mass 1 empties in about 2 days, a large one lasts longer. The torpid
+# lose [fauna] hibernation_burn_share of it.
+water_rate = 0.02
+# ... plus this per cell travelled × mass^metabolic_exponent: walking all day about doubles it.
+water_move_cost = 0.003
+# Water from food, per unit of energy eaten (water units per energy unit): meat × the diet
+# gene (a hunter absorbs the water of its prey, a grazer that nibbles meat little of it),
+# plants a little. A full meal of meat nearly fills a hunter: hunters drink little.
+meat_water = 0.004
+plant_water = 0.0005
+# Drinking: a creature within drink_cells of a lake cell or a spring drinks drink_rate of its
+# capacity per hour (a share; 2 fills an empty reserve in half an hour).
+drink_rate = 2.0
+drink_cells = 1.5
+# Below thirst_share of its reserve water is urgent: the brain's WATER_X/Y sense (the way to
+# the nearest water within its sense range) is scaled by 1 − reserve / thirst_share, 0 above.
+thirst_share = 0.5
+# Founders' instinct: weight of WATER_X/Y → steering in a founder's brain (as [fauna]
+# instinct_food). Without it the first herd dies of thirst before anything can evolve.
+instinct_water = 4.0
+# --- Satiated rest (§5) ---
+# A creature with energy at or above rest_energy_share and water at or above rest_water_share
+# of capacity is satiated: it stops roaming ([fauna] wander_noise is off for it), it does not
+# smell for food (it grazes where it stands), and a steering weaker than rest_still_below of
+# full speed leaves it standing. Mates and threats still move it.
+rest_energy_share = 0.7
+rest_water_share = 0.6
+rest_still_below = 0.3
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

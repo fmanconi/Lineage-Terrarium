@@ -69,7 +69,7 @@ def default_subsystems(config: Config) -> list[Subsystem]:
     terrain = Terrain(config.terrain, config.needs)
     flora = Flora(config.flora, terrain)
     fire = Wildfire(config.flora, flora, terrain)
-    fauna = Fauna(config.fauna, terrain, flora, fire)
+    fauna = Fauna(config.fauna, terrain, flora, fire, config.needs)
     # The weather before the fire, which strikes and spreads by it (R4).
     weather = Weather(config.weather, fire)
     species = Species(config.species, fauna, config.fauna.predator_min_diet)
