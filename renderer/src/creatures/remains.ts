@@ -61,6 +61,8 @@ export const DYING: Readonly<Record<Cause | "unknown", Dying>> = {
   drowned: { still: 0.3, goes: 1.6, tint: DEEP, tinted: 0.7, sinks: true },
   burnt: { still: 0.4, goes: 0.6, tint: CHAR, tinted: 0.8, sinks: false },
   blast: { still: 0, goes: 0.15, tint: CHAR, tinted: 0, sinks: false },
+  // Needs (ADR 0026): dried out, it goes pale and slowly, as the starved do.
+  thirst: { still: 0.8, goes: 1.2, tint: PALE, tinted: 0.55, sinks: false },
   unknown: { still: 0, goes: 0.8, tint: PALE, tinted: 0, sinks: false },
 };
 
