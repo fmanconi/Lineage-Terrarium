@@ -158,6 +158,8 @@ def daughter_name(
     it diverged on most (the gene picks the onset, the daughter's value of it the vowel);
     if that name is taken, the next most diverged gene, and so on."""
     stem = list(parent[:_STEM])
+    # Names come from the body genes only, so the needs' genes (step 4) change none.
+    genes, parent_genes = genes[:GENE_COUNT], parent_genes[:GENE_COUNT]
     order: list[int] = np.argsort(-np.abs(genes - parent_genes), kind="stable").tolist()
     candidates = [_ONSETS[g] + _step(float(genes[g]), _VOWELS) for g in order]
     for candidate in candidates:
@@ -187,8 +189,10 @@ class Species:
         self._peak = np.zeros(0, dtype=np.int32)
         # How long each species has been divided into separate groups, sim seconds.
         self._divided_s = np.zeros(0, dtype=np.float64)
-        self._founding = np.zeros((0, GENE_COUNT), dtype=np.float32)
-        self._centroid = np.zeros((0, GENE_COUNT), dtype=np.float32)
+        # As wide as the population's genomes (wider with the needs on, step 4).
+        width = int(population.genes.shape[1])
+        self._founding = np.zeros((0, width), dtype=np.float32)
+        self._centroid = np.zeros((0, width), dtype=np.float32)
         self._names: list[list[str]] = []
         self._taken: set[str] = set()
 
@@ -297,9 +301,17 @@ class Species:
         self._members = np.array(tree["members"], dtype=np.int32)
         self._peak = np.array(tree["peak"], dtype=np.int32)
         self._divided_s = np.array(tree["divided_s"], dtype=np.float64)
-        self._founding = np.array(tree["founding"], dtype=np.float32).reshape(-1, GENE_COUNT)
-        self._centroid = np.array(tree["centroid"], dtype=np.float32).reshape(-1, GENE_COUNT)
         names: list[str] = list(tree["names"])
+        # Rows as wide as they were saved (one row per name), then as the population's: the
+        # needs' genes added at their neutral value or dropped (step 4).
+        width = int(self._population.genes.shape[1])
+
+        def genomes(key: str) -> NDArray[np.float32]:
+            flat = np.array(tree[key], dtype=np.float32)
+            saved = flat.size // len(names) if names else width
+            return gn.fit_width(flat.reshape(-1, saved), width)
+
+        self._founding, self._centroid = genomes("founding"), genomes("centroid")
         self._names = [name.split(_SEPARATOR) for name in names]
         self._taken = {display(name) for name in self._names}
         n = len(self._names)
@@ -321,7 +333,7 @@ class Species:
         self._members = np.append(self._members, np.int32(0))
         self._peak = np.append(self._peak, np.int32(0))
         self._divided_s = np.append(self._divided_s, 0.0)
-        empty = np.zeros((1, GENE_COUNT), dtype=np.float32)
+        empty = np.zeros((1, self._centroid.shape[1]), dtype=np.float32)
         self._founding = np.concatenate([self._founding, empty])
         self._centroid = np.concatenate([self._centroid, empty])
         self._names.append([])
@@ -388,7 +400,7 @@ class Species:
         """Count members, update centroids, name the new species, record extinctions."""
         n = self.count
         members = np.bincount(labels, minlength=n + 1)[1:].astype(np.int32)
-        sums = np.zeros((n + 1, GENE_COUNT), dtype=np.float64)
+        sums = np.zeros((n + 1, genes.shape[1]), dtype=np.float64)
         np.add.at(sums, labels, genes.astype(np.float64))
         present = members > 0
         self._centroid[present] = (sums[1:][present] / members[present, None]).astype(np.float32)
@@ -419,5 +431,6 @@ class Species:
 
 
 def _distances(a: NDArray[np.float32], b: NDArray[np.float32]) -> NDArray[np.float32]:
-    """Genetic distance from every row of ``a`` to every row of ``b``, shape (|a|, |b|)."""
-    return np.abs(a[:, None, :] - b[None, :, :]).mean(axis=-1).astype(np.float32)
+    """Genetic distance from every row of ``a`` to every row of ``b``, shape (|a|, |b|), over
+    the genes that count (`genome.distance`)."""
+    return gn.distance(a[:, None, :], b[None, :, :])

@@ -38,7 +38,7 @@ from lineage_sim.events import (
 )
 from lineage_sim.fauna import brain, creature
 from lineage_sim.fauna import genome as gn
-from lineage_sim.fauna.genome import GENE_COUNT, Gene
+from lineage_sim.fauna.genome import GENE_COUNT, NEEDS_GENE_NEUTRAL, Gene, NeedsGene
 from lineage_sim.fauna.phenotype import Phenotype
 from lineage_sim.flora import GENE_COUNT as PLANT_GENE_COUNT
 from lineage_sim.flora import LOW_FORMS, WOODY_FORMS, Flora, Wildfire
@@ -158,13 +158,15 @@ class Fauna:
         self._age_h = np.zeros(0, dtype=np.float32)
         self._idle_h = np.zeros(0, dtype=np.float32)  # hours since its last brood
         self._heading = np.zeros(0, dtype=np.float32)  # direction it roams in, radians
-        self._genes = np.zeros((0, GENE_COUNT), dtype=np.float32)
+        # The genome is GENE_COUNT genes wide, NEEDS_GENE_COUNT with the needs on (step 4).
+        self._gene_count = gn.gene_count(self._needs is not None)
+        self._genes = np.zeros((0, self._gene_count), dtype=np.float32)
         brain_width = brain.WEIGHT_COUNT if self._needs is None else brain.NEEDS_WEIGHT_COUNT
         self._weights = np.zeros((0, brain_width), dtype=np.float32)
         self._slots = np.zeros(0, dtype=np.uint16)
         self._ids = np.zeros(0, dtype=np.int64)
         self._origin = np.zeros(0, dtype=np.int32)  # row of _ancestors it descends from
-        self._ancestors = np.zeros((0, GENE_COUNT), dtype=np.float32)
+        self._ancestors = np.zeros((0, self._gene_count), dtype=np.float32)
         self._generation = np.zeros(0, dtype=np.int32)  # 0: arrived from elsewhere
         # Lifetime learning (M5): learned gains on the followed senses, their
         # eligibility traces, and the running energy balance (share of capacity per hour)
@@ -200,7 +202,7 @@ class Fauna:
         self._arrival_at_h = -1.0  # sim hour founders are due; negative: none scheduled
         self.tally = Tally()
         # Derived from the genes; rebuilt whenever the population changes.
-        self._body: Phenotype = body_of(cfg, self._genes, self._slots)
+        self._body: Phenotype = body_of(cfg, self._genes, self._slots, self._needs)
         self._compatible: Flags = np.zeros((0, 0), dtype=np.bool_)
         self._kills: Flags = np.zeros((0, 0), dtype=np.bool_)
         self._in_water: Flags = np.zeros(0, dtype=np.bool_)  # where each stood this tick
@@ -257,9 +259,14 @@ class Fauna:
 
     @property
     def water_capacity(self) -> Values:
-        """Largest water reserve of each creature (0 while the needs are off)."""
-        per_mass = 0.0 if self._needs is None else self._needs.water_per_mass
-        return (np.float32(per_mass) * self._body.mass).astype(np.float32)
+        """Largest water reserve of each creature (0 while the needs are off): water_per_mass
+        × mass, × the RESERVE gene's factor (step 4)."""
+        return self._body.water_capacity
+
+    @property
+    def gene_count(self) -> int:
+        """Genes in each genome: GENE_COUNT, or NEEDS_GENE_COUNT with the needs on."""
+        return self._gene_count
 
     @property
     def resting(self) -> Flags:
@@ -359,13 +366,13 @@ class Fauna:
     def ready(self) -> Flags:
         """Adults with the energy to breed whose last brood is long enough ago."""
         cfg = self._cfg
+        cooldown = cfg.repro_cooldown_days * _HOURS_PER_DAY * rare.cooldown_factor(cfg, self._slots)
+        if self._needs is not None:
+            cooldown = cooldown * self._body.breed_delay  # WATER_ECONOMY: frugal breeds slower
         return (
             self.adult
             & (self._energy >= cfg.repro_energy_share * self._body.capacity)
-            & (
-                self._idle_h
-                >= cfg.repro_cooldown_days * _HOURS_PER_DAY * rare.cooldown_factor(cfg, self._slots)
-            )
+            & (self._idle_h >= cooldown)
             & ~self._torpid
         )
 
@@ -476,6 +483,7 @@ class Fauna:
             # Needs (ADR 0026): written only with them on, so a world with them off is saved
             # as it always was.
             state["water"] = self._water.copy()
+            state["gene_count"] = self._gene_count
         else:
             del tally["thirst"]
         return state
@@ -519,7 +527,12 @@ class Fauna:
         self._age_h = np.array(tree["age_h"], dtype=np.float32)
         self._idle_h = np.array(tree["idle_h"], dtype=np.float32)
         self._heading = np.array(tree["heading"], dtype=np.float32)
-        self._genes = np.array(tree["genes"], dtype=np.float32).reshape(-1, GENE_COUNT)
+        # Genomes as wide as they were saved (GENE_COUNT unless the save says otherwise),
+        # then as wide as this world's: the needs' genes added at their neutral value or
+        # dropped (step 4).
+        saved_width = int(tree.get("gene_count", GENE_COUNT))
+        genes = np.array(tree["genes"], dtype=np.float32).reshape(-1, saved_width)
+        self._genes = gn.fit_width(genes, self._gene_count)
         # Brains have the needs' senses only in a world with the needs on (brain.widen): a
         # save written with them on has its water too; one written with them off gets the
         # senses with zero weights.
@@ -530,7 +543,8 @@ class Fauna:
         self._slots = np.array(tree["slots"], dtype=np.uint16)
         self._ids = np.array(tree["ids"], dtype=np.int64)
         self._origin = np.array(tree["origin"], dtype=np.int32)
-        self._ancestors = np.array(tree["ancestors"], dtype=np.float32).reshape(-1, GENE_COUNT)
+        ancestors = np.array(tree["ancestors"], dtype=np.float32).reshape(-1, saved_width)
+        self._ancestors = gn.fit_width(ancestors, self._gene_count)
         self._generation = np.array(tree["generation"], dtype=np.int32)
         gains = (-1, brain.LEARNED_COUNT)
         self._learned = np.array(tree["learned"], dtype=np.float32).reshape(gains)
@@ -790,7 +804,7 @@ class Fauna:
             np.float32(needs.water_rate * hours) + np.float32(needs.water_move_cost) * travelled
         )
         torpor = np.float32(cfg.hibernation_burn_share)
-        lost = np.where(self._torpid, lost * torpor, lost)
+        lost = np.where(self._torpid, lost * torpor, lost) * body.water_drain  # WATER_ECONOMY
         capacity = self.water_capacity
         _, _, far = self._to_water()
         drinking = (far <= np.float32(needs.drink_cells)) & ~self._torpid
@@ -1099,7 +1113,7 @@ class Fauna:
         positions[:, 0] = np.clip(positions[:, 0], 0.0, self._shape[1] - 1.0)
         positions[:, 1] = np.clip(positions[:, 1], 0.0, self._shape[0] - 1.0)
         gift = np.repeat((invest_a + invest_b) * cfg.birth_efficiency / brood, counts)
-        newborn = body_of(cfg, genes, slots)
+        newborn = body_of(cfg, genes, slots, self._needs)
         energy = np.minimum(gift, newborn.capacity).astype(np.float32)
         self.tally.births += total
         self.tally.clones += int(counts[cloned].sum())
@@ -1209,7 +1223,7 @@ class Fauna:
             self._meal, self._meat = self._meal[keep], self._meat[keep]
         self._gut_genome, self._gut_rare = self._gut_genome[keep], self._gut_rare[keep]
         self._gut_h = self._gut_h[keep]
-        self._body = body_of(self._cfg, self._genes, self._slots)
+        self._body = body_of(self._cfg, self._genes, self._slots, self._needs)
         self._compatible = self._compatible[keep][:, keep]
         self._kills = self._kills[keep][:, keep]
         self._apart = None
@@ -1244,7 +1258,7 @@ class Fauna:
         self._in_water = np.concatenate([self._in_water, np.zeros(count, dtype=np.bool_)])
         self._torpid = np.concatenate([self._torpid, np.zeros(count, dtype=np.bool_)])
         self._generation = np.concatenate([self._generation, generation]).astype(np.int32)
-        self._body = body_of(cfg, self._genes, self._slots)
+        self._body = body_of(cfg, self._genes, self._slots, self._needs)
         self._apart = None
         if self._needs is not None:
             # Newcomers and newborns arrive with their water reserve full.
@@ -1285,7 +1299,7 @@ class Fauna:
     def _refresh(self) -> None:
         """Rebuild everything that derives from the genes (after loading a save)."""
         cfg = self._cfg
-        self._body = body_of(cfg, self._genes, self._slots)
+        self._body = body_of(cfg, self._genes, self._slots, self._needs)
         self._compatible = gn.distance_matrix(self._genes) <= cfg.compat_distance
         np.fill_diagonal(self._compatible, False)
         self._kills = creature.can_kill(self._genes, self._body, self._compatible, cfg)
@@ -1400,6 +1414,13 @@ class Fauna:
             spots_y, spots_x = self._near_the_herd(rng, spots_y, spots_x)
         spot = int(rng.integers(0, spots_y.size))
         base = gn.random_genes(rng, 1)
+        if self._needs is not None:
+            # The needs' genes of a new species: near the centre, a little apart from one
+            # species to the next (founder_gene_spread), from the same stream.
+            centre = rng.normal(
+                NEEDS_GENE_NEUTRAL, self._needs.founder_gene_spread, (1, len(NeedsGene))
+            )
+            base = np.concatenate([base, np.clip(centre, 0.0, 1.0)], axis=1).astype(np.float32)
         low, high = _WALKER_LIMBS
         hunters = landing is Landing.HUNTERS or (
             landing is Landing.STRANGERS and rng.random() < cfg.immigrant_hunter_share
@@ -1445,7 +1466,7 @@ class Fauna:
         rows, columns = creature.cells_of(positions, self._shape)
         at_sea = ~self._terrain.land[rows, columns]
         positions[at_sea] = np.array([spots_x[spot], spots_y[spot]], dtype=np.float32)
-        body = body_of(cfg, genes, np.zeros(count, dtype=np.uint16))
+        body = body_of(cfg, genes, np.zeros(count, dtype=np.uint16), self._needs)
         energy = (cfg.founder_energy_share * body.capacity).astype(np.float32)
         # Arrive at random ages so they do not all die of old age together.
         ages = (rng.random(count) * 0.5 * body.lifespan_h).astype(np.float32)

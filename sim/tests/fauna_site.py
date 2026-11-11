@@ -12,7 +12,7 @@ from lineage_sim import clock
 from lineage_sim.config import Config, FaunaConfig, NeedsConfig
 from lineage_sim.events import OutputEvent
 from lineage_sim.fauna import brain
-from lineage_sim.fauna.genome import Gene
+from lineage_sim.fauna.genome import Gene, NeedsGene, fit_width
 from lineage_sim.fauna.population import Fauna
 from lineage_sim.flora import Flora, Wildfire
 from lineage_sim.rare import body_of
@@ -38,7 +38,7 @@ def genes_of(*rows: tuple[float, ...]) -> Array:
     return np.array(rows, dtype=np.float32)
 
 
-def with_gene(genome: tuple[float, ...], gene: Gene, value: float) -> tuple[float, ...]:
+def with_gene(genome: tuple[float, ...], gene: Gene | NeedsGene, value: float) -> tuple[float, ...]:
     changed = list(genome)
     changed[gene] = value
     return tuple(changed)
@@ -103,12 +103,15 @@ class Site:
         water_share: float = 1.0,
     ) -> NDArray[np.int64]:
         """Put creatures with ``genome`` (and rare genes ``slots``) at ``positions``;
-        returns their ids."""
+        returns their ids. A genome short of the needs' genes gets them at their neutral
+        value in a world with the needs on."""
         count = len(positions)
-        genes = np.repeat(genes_of(genome), count, axis=0)
+        width = self.fauna.gene_count
+        genome_row = fit_width(genes_of(genome), width)
+        genes = np.repeat(genome_row, count, axis=0)
         rare = np.full(count, slots, dtype=np.uint16)
         state = self.fauna.get_state()
-        body = body_of(self.cfg, genes, rare)
+        body = body_of(self.cfg, genes, rare, self.fauna.needs)
         ids = np.arange(state["next_id"], state["next_id"] + count, dtype=np.int64)
         weights = brain.founder_weights(Generator(PCG64(7)), self.cfg, genes, self.needs)
         extra: dict[str, Any] = {
@@ -137,11 +140,10 @@ class Site:
             "gut_h": np.full(count, -1.0, dtype=np.float32),
         }
         if "water" in state:  # the needs are on
-            per_mass = 0.0 if self.needs is None else self.needs.water_per_mass
-            extra["water"] = (water_share * per_mass * body.mass).astype(np.float32)
+            extra["water"] = (water_share * body.water_capacity).astype(np.float32)
         for key, value in extra.items():
             state[key] = np.concatenate([state[key], value])
-        state["ancestors"] = np.concatenate([state["ancestors"], genes_of(genome)])
+        state["ancestors"] = np.concatenate([state["ancestors"], genome_row])
         state["next_id"] = int(ids[-1]) + 1
         self.fauna.set_state(state)
         return ids

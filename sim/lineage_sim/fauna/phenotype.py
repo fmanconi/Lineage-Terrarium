@@ -12,8 +12,15 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from lineage_sim.config import FaunaConfig
-from lineage_sim.fauna.genome import Gene, Genes
+from lineage_sim.config import FaunaConfig, NeedsConfig
+from lineage_sim.fauna.genome import (
+    NEEDS_GENE_COUNT,
+    NEEDS_GENE_NEUTRAL,
+    Gene,
+    Genes,
+    NeedsGene,
+    fit_width,
+)
 
 Values = NDArray[np.float32]  # one value per creature
 
@@ -63,6 +70,20 @@ CONFIG_KEYS = (
     "social_copy_max",
 )
 
+# The `[needs]` keys `phenotype` reads with the needs on (ADR 0026, step 4); they travel
+# with the fauna config when the needs are on.
+NEEDS_CONFIG_KEYS = (
+    "water_per_mass",
+    "economy_saving",
+    "economy_slowdown",
+    "economy_breed_delay",
+    "reserve_gain",
+    "reserve_slowdown",
+    "reserve_burn",
+    "cost_range",
+    "cost_gregarious",
+)
+
 
 @dataclass(frozen=True)
 class Phenotype:
@@ -87,10 +108,47 @@ class Phenotype:
     learning_rate: Values  # brain weight change per unit trace per unit reward, per hour
     exploration: Values  # standard deviation of the noise on each steering drive
     social: Values  # share of its mother's learned plant preferences a newborn takes on
+    # The needs (ADR 0026): 0, 1 and 1 while they are off.
+    water_capacity: Values  # largest water reserve (water units)
+    water_drain: Values  # factor on the water it burns (WATER_ECONOMY)
+    breed_delay: Values  # factor on the rest between broods (WATER_ECONOMY)
 
 
-def phenotype(cfg: FaunaConfig, genes: Genes) -> Phenotype:
+def _needs_terms(
+    needs: NeedsConfig | None, g: NDArray[np.float32]
+) -> tuple[NDArray[np.float32], ...] | None:
+    """With the needs on and their genes in the genome: the factors on speed, upkeep and
+    reserves, the water drain, the breeding delay and the reserve factor, each 1 when every
+    needs gene is at NEEDS_GENE_NEUTRAL (as in a genome short of them). None with the needs
+    off."""
+    if needs is None or not needs.enabled:
+        return None
+    g = fit_width(g, NEEDS_GENE_COUNT)
+    f32 = np.float32
+
+    def deviation(gene: NeedsGene) -> NDArray[np.float32]:
+        return (f32(2.0) * (g[:, gene] - f32(NEEDS_GENE_NEUTRAL))).astype(np.float32)
+
+    economy, reserve = deviation(NeedsGene.WATER_ECONOMY), deviation(NeedsGene.RESERVE)
+    ranging, gregarious = deviation(NeedsGene.RANGE), deviation(NeedsGene.GREGARIOUS)
+    slower = (f32(1.0) - f32(needs.economy_slowdown) * economy) * (
+        f32(1.0) - f32(needs.reserve_slowdown) * reserve
+    )
+    # Added to the upkeep sum, as the body genes' costs are: a larger brain for places
+    # (RANGE) and for its own kind (GREGARIOUS).
+    upkeep = f32(needs.cost_range) * ranging + f32(needs.cost_gregarious) * gregarious
+    burn = f32(1.0) + f32(needs.reserve_burn) * reserve
+    drain = f32(1.0) - f32(needs.economy_saving) * economy
+    delay = f32(1.0) + f32(needs.economy_breed_delay) * economy
+    store = f32(1.0) + f32(needs.reserve_gain) * reserve
+    return slower, upkeep, burn, drain, delay, store
+
+
+def phenotype(cfg: FaunaConfig, genes: Genes, needs: NeedsConfig | None = None) -> Phenotype:
+    """The body of each genome. With ``needs`` on and a genome of NEEDS_GENE_COUNT genes,
+    the needs' genes act too (needs §4); otherwise they are ignored."""
     g = genes.astype(np.float32)
+    terms = _needs_terms(needs, g)
     size, diet, speed = g[:, Gene.SIZE], g[:, Gene.DIET], g[:, Gene.SPEED]
     armour, aquatic, jaw = g[:, Gene.ARMOUR], g[:, Gene.AQUATIC], g[:, Gene.JAW]
     # Without lifetime learning (the M4 brain) the learning genes do nothing and cost nothing.
@@ -134,6 +192,19 @@ def phenotype(cfg: FaunaConfig, genes: Genes) -> Phenotype:
         + cfg.cost_learning * learning
     )
     lifespan_h = 24.0 * cfg.lifespan_base * mass**cfg.lifespan_mass_exponent
+    basal_burn = cfg.basal_rate * scaled * upkeep
+    capacity = cfg.capacity_per_mass * mass
+    n = g.shape[0]
+    water_capacity = np.zeros(n, dtype=np.float32)
+    water_drain = np.ones(n, dtype=np.float32)
+    breed_delay = np.ones(n, dtype=np.float32)
+    if terms is not None and needs is not None:
+        slower, extra_upkeep, burn, water_drain, breed_delay, store = terms
+        land_speed = land_speed * slower
+        swim_speed = swim_speed * slower
+        basal_burn = cfg.basal_rate * scaled * (upkeep + extra_upkeep) * burn
+        capacity = capacity * store
+        water_capacity = needs.water_per_mass * mass * store
 
     def out(values: NDArray[np.floating]) -> Values:
         return values.astype(np.float32)
@@ -144,9 +215,9 @@ def phenotype(cfg: FaunaConfig, genes: Genes) -> Phenotype:
         land_speed=out(land_speed),
         swim_speed=out(swim_speed),
         sense_range=out(cfg.sense_base + cfg.sense_gain * g[:, Gene.SENSE]),
-        basal_burn=out(cfg.basal_rate * scaled * upkeep),
+        basal_burn=out(basal_burn),
         move_cost=out(cfg.move_cost * scaled),
-        capacity=out(cfg.capacity_per_mass * mass),
+        capacity=out(capacity),
         graze_rate=out(
             cfg.graze_rate * scaled * (cfg.graze_jaw_floor + (1.0 - cfg.graze_jaw_floor) * jaw)
         ),
@@ -160,9 +231,17 @@ def phenotype(cfg: FaunaConfig, genes: Genes) -> Phenotype:
         learning_rate=out(cfg.learning_rate_max * learning),
         exploration=out(cfg.exploration_max * learns * g[:, Gene.EXPLORATION]),
         social=out(cfg.social_copy_max * learns * g[:, Gene.SOCIAL]),
+        water_capacity=out(water_capacity),
+        water_drain=out(water_drain),
+        breed_delay=out(breed_delay),
     )
 
 
 def phenotype_config(cfg: FaunaConfig) -> dict[str, float | bool]:
     """The values of `CONFIG_KEYS`, as the renderer's port of `phenotype` reads them."""
     return {key: getattr(cfg, key) for key in CONFIG_KEYS}
+
+
+def needs_phenotype_config(needs: NeedsConfig) -> dict[str, float]:
+    """The values of `NEEDS_CONFIG_KEYS`, as the renderer's port reads them (needs on)."""
+    return {key: float(getattr(needs, key)) for key in NEEDS_CONFIG_KEYS}
