@@ -393,7 +393,7 @@
           }
         },
         "died": {
-          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire) or blast (a meteor, a cone or crater rising under it). Absent when none died, and from streams recorded before R5's deaths.",
+          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it) or thirst (its water ran out; only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.",
           "type": "array",
           "items": {
             "type": "object",
@@ -415,7 +415,8 @@
                   "killed",
                   "drowned",
                   "burnt",
-                  "blast"
+                  "blast",
+                  "thirst"
                 ]
               },
               "by": {

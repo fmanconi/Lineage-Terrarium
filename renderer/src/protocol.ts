@@ -201,11 +201,11 @@ export interface CreaturesMessage {
    */
   energy?: number[];
   /**
-   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire) or blast (a meteor, a cone or crater rising under it). Absent when none died, and from streams recorded before R5's deaths.
+   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it) or thirst (its water ran out; only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.
    */
   died?: {
     id: number;
-    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast";
+    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast" | "thirst";
     /**
      * The hunter that killed it (R5: drawn running to it and striking), when the cause is killed. Absent for other causes, a blast, and from streams recorded before.
      */
