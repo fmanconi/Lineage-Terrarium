@@ -66,7 +66,7 @@ __all__ = ["Context", "Observer", "Subsystem", "World", "default_subsystems"]
 
 def default_subsystems(config: Config) -> list[Subsystem]:
     """The subsystems of a real world, in tick order."""
-    terrain = Terrain(config.terrain)
+    terrain = Terrain(config.terrain, config.needs)
     flora = Flora(config.flora, terrain)
     fire = Wildfire(config.flora, flora, terrain)
     fauna = Fauna(config.fauna, terrain, flora, fire)

@@ -905,6 +905,21 @@ species_anniversary_days = 365.0
 # Sim-days after the first creatures land before life counts as established.
 established_days = 30.0
 
+[needs]
+# Needs beyond hunger: thirst and the fresh water it seeks (ADR 0026, docs/design/needs.md).
+# An optional section: absent means off. With enabled = false nothing below is computed and
+# a world is bit-identical to one without the section.
+enabled = false
+# Lakes are the basins of the land, filled to their lowest rim. A lake needs water standing at
+# least this deep (height units) somewhere, and at least this many cells.
+lake_min_depth = 0.02
+lake_min_cells = 6
+# Springs rise on slopes, one at most within this many cells of another (cells).
+spring_spacing_cells = 16
+# ... between these shares of the island's highest ground above the sea (0 shore, 1 peak).
+spring_low = 0.15
+spring_high = 0.8
+
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).
 # Ticks fire at whole multiples of the period since world creation, so results do not

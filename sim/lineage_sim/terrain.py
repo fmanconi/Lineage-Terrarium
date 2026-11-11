@@ -27,8 +27,9 @@ import numpy as np
 from numpy.random import PCG64, Generator
 from numpy.typing import NDArray
 
+from lineage_sim import water
 from lineage_sim.clock import MS_PER_SECOND, SECONDS_PER_YEAR
-from lineage_sim.config import TerrainConfig
+from lineage_sim.config import NeedsConfig, TerrainConfig
 from lineage_sim.events import (
     CraterFormed,
     EarthquakeStruck,
@@ -511,8 +512,11 @@ def landmass_changes(
 class Terrain:
     """The terrain subsystem. Read its grids through the properties; never mutate them."""
 
-    def __init__(self, cfg: TerrainConfig) -> None:
+    def __init__(self, cfg: TerrainConfig, needs: NeedsConfig | None = None) -> None:
         self._cfg = cfg
+        self._needs = needs
+        # Lakes and springs (ADR 0026), derived from the height on request; None = stale.
+        self._water: tuple[Mask, NDArray[np.int64]] | None = None
         self._geo = geometry(cfg)
         shape = (cfg.grid_height, cfg.grid_width)
         self._height: Grid = np.zeros(shape, dtype=_F)
@@ -570,6 +574,36 @@ class Terrain:
         """Rows of (x, y, vx, vy, radius, rate per year, remaining years)."""
         return self._hotspots
 
+    @property
+    def lakes(self) -> Mask:
+        """Land under a lake (needs, ADR 0026); none while the needs are off."""
+        return self._fresh_water()[0]
+
+    @property
+    def springs(self) -> NDArray[np.int64]:
+        """Rows of (row, column) of the springs; none while the needs are off."""
+        return self._fresh_water()[1]
+
+    def _fresh_water(self) -> tuple[Mask, NDArray[np.int64]]:
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return np.zeros(self._height.shape, dtype=bool), np.zeros((0, 2), dtype=np.int64)
+        if self._water is None:
+            lake = water.lakes(
+                self._height, self._sea_level, needs.lake_min_depth, needs.lake_min_cells
+            )
+            spring = water.springs(
+                self._height,
+                self._sea_level,
+                self._roughness,
+                lake,
+                needs.spring_low,
+                needs.spring_high,
+                needs.spring_spacing_cells,
+            )
+            self._water = (lake, spring)
+        return self._water
+
     def adjust_fertility(self, change: Grid) -> None:
         """Hook for flora: add ``change`` to the fertility grid (soil building, fire)."""
         self._fertility = np.clip(self._fertility + change, 0.0, 1.0).astype(_F)
@@ -586,6 +620,7 @@ class Terrain:
         self._height, self._fertility = apply_crater(
             self._cfg, self._geo, self._height, self._fertility, x, y, radius, depth
         )
+        self._water = None
         outputs: list[OutputEvent] = [CraterFormed(t_ms, x, y, radius, depth)]
         return outputs + self._relabel(t_ms)
 
@@ -633,6 +668,7 @@ class Terrain:
         fertility = leach(cfg, fertility, ~underwater, self._cover, dt_years)
 
         self._height, self._fertility = height, fertility
+        self._water = None
         outputs += self._relabel(ctx.t_ms)
         return outputs
 
@@ -671,6 +707,7 @@ class Terrain:
     def _refresh(self) -> None:
         """Rebuild everything derived from the persisted fields."""
         cfg = self._cfg
+        self._water = None
         self._continents = continent_fields(cfg, self._continent_seeds)
         self._roughness = wave_noise(
             Generator(PCG64(self._roughness_seed)),

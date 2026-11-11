@@ -714,6 +714,31 @@ class WeatherConfig:
 
 
 @dataclass(frozen=True)
+class NeedsConfig:
+    """``[needs]`` (ADR 0026, ``docs/design/needs.md``); units and intent of every key are
+    documented in default.toml. An optional section: absent means off."""
+
+    enabled: bool = False
+    lake_min_depth: float = 0.02
+    lake_min_cells: int = 6
+    spring_spacing_cells: int = 16
+    spring_low: float = 0.15
+    spring_high: float = 0.8
+
+    def __post_init__(self) -> None:
+        def check(ok: bool, message: str) -> None:
+            if not ok:
+                raise ConfigError(f"[needs] {message}")
+
+        check(self.lake_min_depth > 0, "lake_min_depth must be positive")
+        check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
+        check(self.spring_spacing_cells >= 1, "spring_spacing_cells must be at least 1")
+        check(
+            0 <= self.spring_low < self.spring_high <= 1, "need 0 <= spring_low < spring_high <= 1"
+        )
+
+
+@dataclass(frozen=True)
 class ChronicleConfig:
     """``[chronicle]``; units and intent of every key are documented in default.toml."""
 
@@ -809,6 +834,7 @@ class Config:
     apocalypse: ApocalypseConfig
     # Subsystem name -> tick period in sim seconds.
     schedule: Mapping[str, float]
+    needs: NeedsConfig = NeedsConfig()
 
     def period_ms(self, subsystem: str) -> int:
         try:
@@ -919,6 +945,7 @@ def parse_config(text: str) -> Config:
         "weather",
         "chronicle",
         "apocalypse",
+        "needs",
     }
     if unknown:
         raise ConfigError(f"unknown sections: {sorted(unknown)}")
@@ -937,4 +964,5 @@ def parse_config(text: str) -> Config:
         _numeric_section(raw, "chronicle", ChronicleConfig),
         _numeric_section(raw, "apocalypse", ApocalypseConfig),
         _schedule(raw),
+        _numeric_section(raw, "needs", NeedsConfig) if "needs" in raw else NeedsConfig(),
     )
