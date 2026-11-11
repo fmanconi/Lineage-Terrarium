@@ -11,7 +11,6 @@
  * Pure renderer overlay: zero simulation state alteration.
  */
 import { Container, Graphics } from "pixi.js";
-import { TILES } from "../../landscape";
 import type { Mod, ModLayers, ModMetadata } from "../types";
 
 export type AnalystMode = "vectors" | "density" | "killzones" | "territories";

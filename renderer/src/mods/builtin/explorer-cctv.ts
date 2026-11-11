@@ -41,8 +41,6 @@ export class ExplorerCctvMod implements Mod {
   private targetPos: { x: number; y: number } | null = null;
   private currentPos: { x: number; y: number } = { x: 50, y: 50 };
 
-  constructor() {}
-
   init(ctx: ModContext): void {
     this.storage = ctx.storage;
     this.loadBookmarks();
