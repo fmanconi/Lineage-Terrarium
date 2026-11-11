@@ -147,6 +147,7 @@ class Fauna:
         self._needs = needs if needs is not None and needs.enabled else None
         self._water = np.zeros(0, dtype=np.float32)  # water reserve (water units)
         self._resting: Flags = np.zeros(0, dtype=np.bool_)  # satiated this tick
+        self._searching: Flags = np.zeros(0, dtype=np.bool_)  # thirsty, no water in sight
         self._terrain = terrain
         self._flora = flora
         # Burning cells hurt the creatures in them (R4); none in a world without fire.
@@ -612,8 +613,12 @@ class Fauna:
         self._heading = (self._heading + turn).astype(np.float32)
         roam = np.stack([np.cos(self._heading), np.sin(self._heading)], axis=1)
         if self._needs is not None:
-            # The satiated do not roam (needs §5): the random heading is for the needy.
+            # The satiated do not roam (needs §5): the random heading is for the needy. The
+            # thirsty that sense no water search: they follow their heading at search_share
+            # of full speed instead of wander_noise, and so cover ground.
             roam[self._resting] = 0.0
+            search = np.float32(self._needs.search_share / max(cfg.wander_noise, 1e-6))
+            roam[self._searching] *= search
         if cfg.learning:
             drive = brain.think(brain.with_learned(self._weights, self._learned), senses)
             # Exploration: slowly varying noise on the drive, remembered in the trace
@@ -721,8 +726,17 @@ class Fauna:
         """How far the map of the nearest water reaches (cells): the longest sense range,
         and at least the drinking reach."""
         cfg, needs = self._cfg, self._needs
-        drink = 0.0 if needs is None else needs.drink_cells
-        return int(np.ceil(max(cfg.sense_base + cfg.sense_gain, drink))) + 1
+        if needs is None:
+            return int(np.ceil(cfg.sense_base + cfg.sense_gain)) + 1
+        reach = needs.water_sense_cells or cfg.sense_base + cfg.sense_gain
+        return int(np.ceil(max(reach, needs.drink_cells, needs.landing_water_cells))) + 1
+
+    def _water_range(self) -> Values:
+        """How far each creature senses fresh water (cells)."""
+        needs = self._needs
+        if needs is None or needs.water_sense_cells <= 0:
+            return self._body.sense_range
+        return np.full(self.count, needs.water_sense_cells, dtype=np.float32)
 
     def _to_water(self) -> tuple[Values, Values, Values]:
         """Offset (x, y) from each creature to the centre of the nearest fresh water cell
@@ -740,15 +754,16 @@ class Fauna:
         """The needs' senses added to the brain's inputs, and who is satiated (resting).
 
         ``WATER`` is the reserve as a share of capacity; ``WATER_X/Y`` the way to the
-        nearest fresh water within sense range, a unit vector × thirst's urgency (0 at or
-        above thirst_share of the reserve, 1 when empty). The satiated do not smell for food."""
+        nearest fresh water within water_sense_cells (or the sense range), a unit vector ×
+        thirst's urgency (0 at or above thirst_share of the reserve, 1 when empty). The
+        satiated do not smell for food; the thirsty that sense no water search."""
         needs = self._needs
         assert needs is not None
         body = self._body
         share = (self._water / np.maximum(self.water_capacity, 1e-9)).astype(np.float32)
         urgency = np.clip(1.0 - share / np.float32(needs.thirst_share), 0.0, 1.0)
         dx, dy, far = self._to_water()
-        seen = (far <= body.sense_range) & (far > 1e-3)
+        seen = (far <= self._water_range()) & (far > 1e-3)
         pull = np.where(seen, urgency / np.maximum(far, 1e-3), 0.0).astype(np.float32)
         extra = np.zeros((self.count, brain.NEEDS_SENSE_COUNT - brain.SENSE_COUNT), np.float32)
         wide = np.concatenate([senses, extra], axis=1)
@@ -760,6 +775,7 @@ class Fauna:
             & (share >= np.float32(needs.rest_water_share))
             & ~self._torpid
         )
+        self._searching = (urgency > 0) & ~seen & ~self._torpid
         smells = np.array(_FOOD_SMELLS, dtype=np.intp)
         wide[np.ix_(np.flatnonzero(self._resting), smells)] = 0.0
         return wide
@@ -1372,6 +1388,14 @@ class Fauna:
         )
         if count <= 0 or spots_y.size == 0:
             return []
+        if self._needs is not None and self._needs.landing_water_cells > 0:
+            # Needs: newcomers land within reach of fresh water, where there is any.
+            near_r, near_c = self._terrain.nearest_water(self._water_field_cells())
+            wr, wc = near_r[spots_y, spots_x], near_c[spots_y, spots_x]
+            reach = np.float32(self._needs.landing_water_cells)
+            wet = (wr >= 0) & (np.hypot(wr - spots_y, wc - spots_x) <= reach)
+            if wet.any():
+                spots_y, spots_x = spots_y[wet], spots_x[wet]
         if landing is Landing.HUNTERS:
             spots_y, spots_x = self._near_the_herd(rng, spots_y, spots_x)
         spot = int(rng.integers(0, spots_y.size))

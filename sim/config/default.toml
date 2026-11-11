@@ -931,9 +931,11 @@ water_rate = 0.02
 water_move_cost = 0.003
 # Water from food, per unit of energy eaten (water units per energy unit): meat × the diet
 # gene (a hunter absorbs the water of its prey, a grazer that nibbles meat little of it),
-# plants a little. A full meal of meat nearly fills a hunter: hunters drink little.
-meat_water = 0.004
-plant_water = 0.0005
+# fresh plants less. A grazer feeding all day gets about half the water it burns at rest
+# (fresh forage), a hunter more than it burns: hunters drink little. With plants at 0.0005
+# (2026-11-11) grazers got 4% of it and thirst was 72-98% of all deaths.
+meat_water = 0.02
+plant_water = 0.007
 # Drinking: a creature within drink_cells of a lake cell or a spring drinks drink_rate of its
 # capacity per hour (a share; 2 fills an empty reserve in half an hour).
 drink_rate = 2.0
@@ -944,6 +946,19 @@ thirst_share = 0.5
 # Founders' instinct: weight of WATER_X/Y → steering in a founder's brain (as [fauna]
 # instinct_food). Without it the first herd dies of thirst before anything can evolve.
 instinct_water = 4.0
+# How far a creature senses fresh water (cells; 0: its sense range, [fauna] sense_base +
+# sense_gain × gene, 3–12). Water is smelled and known from further than prey is seen; at the
+# sense range alone three quarters of the thirsty sensed none, and they died of it
+# (2026-11-11, 40 days after the founders, seed 2). Until memory of places (needs §6).
+water_sense_cells = 24.0
+# Search: a thirsty creature that senses no water follows its roaming heading at this share
+# of full speed (instead of [fauna] wander_noise), so it covers ground until water comes
+# into sense range. Without it the thirsty die where they stand (2 years × 3 seeds: 65% of
+# the thirst deaths had no water within 13 cells).
+search_share = 1.0
+# Founders, hunters and the ark land within this many cells of fresh water, where some land
+# is (cells; 0: anywhere, as without the needs).
+landing_water_cells = 6.0
 # --- Satiated rest (§5) ---
 # A creature with energy at or above rest_energy_share and water at or above rest_water_share
 # of capacity is satiated: it stops roaming ([fauna] wander_noise is off for it), it does not

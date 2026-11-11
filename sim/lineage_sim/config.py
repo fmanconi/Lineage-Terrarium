@@ -734,6 +734,9 @@ class NeedsConfig:
     drink_cells: float = 1.5
     thirst_share: float = 0.5
     instinct_water: float = 4.0
+    water_sense_cells: float = 24.0
+    search_share: float = 1.0
+    landing_water_cells: float = 6.0
     # Satiated rest.
     rest_energy_share: float = 0.7
     rest_water_share: float = 0.6
@@ -747,7 +750,8 @@ class NeedsConfig:
         for name in ("water_per_mass", "water_rate", "drink_rate"):
             check(getattr(self, name) > 0, f"{name} must be positive")
         for name in ("water_move_cost", "meat_water", "plant_water", "drink_cells",
-                     "instinct_water", "rest_still_below"):  # fmt: skip
+                     "instinct_water", "rest_still_below", "search_share", "water_sense_cells",
+                     "landing_water_cells"):  # fmt: skip
             check(getattr(self, name) >= 0, f"{name} must not be negative")
         for name in ("thirst_share", "rest_energy_share", "rest_water_share"):
             check(0 < getattr(self, name) <= 1, f"{name} must be in (0, 1]")
