@@ -207,16 +207,20 @@ export interface CreaturesMessage {
    */
   energy?: number[];
   /**
-   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it) or thirst (its water ran out; only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.
+   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it), thirst (its water ran out) or fought (it lost a fight and was left with no energy; thirst and fought only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.
    */
   died?: {
     id: number;
-    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast" | "thirst";
+    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast" | "thirst" | "fought";
     /**
      * The hunter that killed it (R5: drawn running to it and striking), when the cause is killed. Absent for other causes, a blast, and from streams recorded before.
      */
     by?: number;
   }[];
+  /**
+   * The group of each of `ids`, in the same order (needs step 5, ADR 0026): found by the sim once a day among creatures of one species within a few cells of one another, with an id that persists; newborns are in their mother's; 0 for none. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  groups?: number[];
   /**
    * The creatures among `ids` that landed from the sea since the last creatures message (R5): founders, strangers, the ark's. Absent when none did, and from streams recorded before R5's arrivals.
    */
@@ -347,7 +351,7 @@ export interface EventsMessage {
   protocol: Protocol;
   events: {
     /**
-     * fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10).
+     * fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10), fight (two species fought over water or food: needs step 5, only in worlds with [needs] enabled).
      */
     kind:
       | "fire_started"
@@ -358,14 +362,27 @@ export interface EventsMessage {
       | "god_power"
       | "creatures_arrived"
       | "world_ended"
-      | "world_began";
+      | "world_began"
+      | "fight";
+    /**
+     * The creatures of the side that won (fight): ids, the leader first. Every fight has a winner.
+     */
+    winners?: number[];
+    /**
+     * The creatures of the side that lost and flee (fight): ids, the leader first.
+     */
+    losers?: number[];
+    /**
+     * The losers the fight left dead (fight); they also come as deaths of cause fought.
+     */
+    fallen?: number[];
     t_ms: SimTime;
     /**
-     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).
+     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).
      */
     x?: number;
     /**
-     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).
+     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).
      */
     y?: number;
     /**

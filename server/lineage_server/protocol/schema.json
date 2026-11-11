@@ -400,7 +400,7 @@
           }
         },
         "died": {
-          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it) or thirst (its water ran out; only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.",
+          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it), thirst (its water ran out) or fought (it lost a fight and was left with no energy; thirst and fought only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.",
           "type": "array",
           "items": {
             "type": "object",
@@ -423,7 +423,8 @@
                   "drowned",
                   "burnt",
                   "blast",
-                  "thirst"
+                  "thirst",
+                  "fought"
                 ]
               },
               "by": {
@@ -432,6 +433,14 @@
                 "minimum": 0
               }
             }
+          }
+        },
+        "groups": {
+          "description": "The group of each of `ids`, in the same order (needs step 5, ADR 0026): found by the sim once a day among creatures of one species within a few cells of one another, with an id that persists; newborns are in their mother's; 0 for none. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "landed": {
@@ -731,7 +740,7 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "description": "fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10).",
+                "description": "fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10), fight (two species fought over water or food: needs step 5, only in worlds with [needs] enabled).",
                 "enum": [
                   "fire_started",
                   "fire_ended",
@@ -741,18 +750,43 @@
                   "god_power",
                   "creatures_arrived",
                   "world_ended",
-                  "world_began"
+                  "world_began",
+                  "fight"
                 ]
+              },
+              "winners": {
+                "description": "The creatures of the side that won (fight): ids, the leader first. Every fight has a winner.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "losers": {
+                "description": "The creatures of the side that lost and flee (fight): ids, the leader first.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "fallen": {
+                "description": "The losers the fight left dead (fight); they also come as deaths of cause fought.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               },
               "t_ms": {
                 "$ref": "#/$defs/SimTime"
               },
               "x": {
-                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).",
+                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).",
                 "type": "number"
               },
               "y": {
-                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).",
+                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).",
                 "type": "number"
               },
               "radius_cells": {
