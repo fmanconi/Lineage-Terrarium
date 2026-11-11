@@ -963,10 +963,12 @@ landing_water_cells = 6.0
 # A creature with energy at or above rest_energy_share and water at or above rest_water_share
 # of capacity is satiated: it stops roaming ([fauna] wander_noise is off for it), it does not
 # smell for food (it grazes where it stands), and a steering weaker than rest_still_below of
-# full speed leaves it standing. Mates and threats still move it.
-rest_energy_share = 0.7
-rest_water_share = 0.6
-rest_still_below = 0.3
+# full speed leaves it standing. Mates and threats still move it. Tuned on 2 years × 3 seeds
+# (docs/design/needs.md §13): of the points tried, the one that met N2 and N5 in every seed
+# and N3 in most; water at rest = thirst_share, so a fed creature is resting or thirsty.
+rest_energy_share = 0.55
+rest_water_share = 0.5
+rest_still_below = 0.5
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

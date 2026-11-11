@@ -68,9 +68,7 @@ class Site:
         if pond is not None:
             height[pond] = SEA + 0.05  # a bowl in the land: a lake with the needs on
         self.needs = needs
-        self.terrain = Terrain(
-            replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS), needs
-        )
+        self.terrain = Terrain(replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS), needs)
         self.terrain.set_state(
             {
                 "height": height,

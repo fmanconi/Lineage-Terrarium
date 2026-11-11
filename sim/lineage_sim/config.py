@@ -728,8 +728,8 @@ class NeedsConfig:
     water_per_mass: float = 1.0
     water_rate: float = 0.02
     water_move_cost: float = 0.003
-    meat_water: float = 0.004
-    plant_water: float = 0.0005
+    meat_water: float = 0.02
+    plant_water: float = 0.007
     drink_rate: float = 2.0
     drink_cells: float = 1.5
     thirst_share: float = 0.5
@@ -738,9 +738,9 @@ class NeedsConfig:
     search_share: float = 1.0
     landing_water_cells: float = 6.0
     # Satiated rest.
-    rest_energy_share: float = 0.7
-    rest_water_share: float = 0.6
-    rest_still_below: float = 0.3
+    rest_energy_share: float = 0.55
+    rest_water_share: float = 0.5
+    rest_still_below: float = 0.5
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
