@@ -30,6 +30,7 @@ from lineage_sim.events import (
     CreaturesArrived,
     CreaturesBorn,
     CreaturesDied,
+    CreaturesFought,
     InputEvent,
     JuvenileGrown,
     OutputEvent,
@@ -101,6 +102,7 @@ class Death(IntEnum):
     DROWNED = 3
     BURNT = 4  # caught in a burning cell on land (R4)
     THIRST = 5  # its water ran out (needs, ADR 0026; only with [needs] enabled)
+    FOUGHT = 6  # lost a fight and was left with no energy (needs step 5)
 
 
 @dataclass
@@ -118,10 +120,18 @@ class Tally:
     burnt: int = 0
     # Saved only with the needs on, so a world with them off keeps its state.
     thirst: int = 0
+    fought: int = 0
 
     @property
     def deaths(self) -> int:
-        return self.starved + self.old_age + self.killed + self.drowned + self.burnt + self.thirst
+        return (
+            self.starved + self.old_age + self.killed + self.drowned + self.burnt + self.thirst
+            + self.fought
+        )  # fmt: skip
+
+
+# Tally counts saved only with the needs on.
+_NEEDS_TALLY = ("thirst", "fought")
 
 
 # The food senses a satiated creature does not smell for (needs: it grazes where it stands).
@@ -148,13 +158,35 @@ class Fauna:
         self._water = np.zeros(0, dtype=np.float32)  # water reserve (water units)
         self._resting: Flags = np.zeros(0, dtype=np.bool_)  # satiated this tick
         self._searching: Flags = np.zeros(0, dtype=np.bool_)  # thirsty, no water in sight
+        # Needs step 5 (saved only with the needs on): the places of fresh water each creature
+        # remembers (x, y; NaN for an empty slot) and the hours since it last saw each; its
+        # species and group at the last census (0: none yet), handed over by the census and
+        # taken by newborns from their mother; the hours a loser of a fight still flees; the
+        # pairs of sides that fought lately (group id, or -creature id for a lone one) and
+        # the sim hour until which each pair does not fight again.
+        slots = needs.memory_slots_max if self._needs is not None and needs is not None else 0
+        self._memory = np.zeros((0, slots, 2), dtype=np.float32)
+        self._memory_age = np.zeros((0, slots), dtype=np.float32)
+        self._species = np.zeros(0, dtype=np.int64)
+        self._group = np.zeros(0, dtype=np.int64)
+        self._flee_h = np.zeros(0, dtype=np.float32)
+        self._fight_pairs = np.zeros((0, 2), dtype=np.int64)
+        self._fight_until_h = np.zeros(0, dtype=np.float64)
+        # Not saved: who travels to a remembered place this tick and which way; who fought.
+        self._travelling: Flags = np.zeros(0, dtype=np.bool_)
+        self._travel_heading = np.zeros(0, dtype=np.float32)
+        self._wounded: Flags = np.zeros(0, dtype=np.bool_)
+        # What newborns of this tick's broods take from their mother (memory, its age,
+        # species, group), set by _breed with the needs on.
+        self._inherit: tuple[NDArray[np.float32], Values, NDArray[np.int64],
+                             NDArray[np.int64]] | None = None  # fmt: skip
         self._terrain = terrain
         self._flora = flora
         # Burning cells hurt the creatures in them (R4); none in a world without fire.
         self._fire = fire
         self._shape: tuple[int, int] = (terrain.height.shape[0], terrain.height.shape[1])
         self._positions = np.zeros((0, 2), dtype=np.float32)
-        self._energy = np.zeros(0, dtype=np.float32)
+        self._energy: Values = np.zeros(0, dtype=np.float32)
         self._age_h = np.zeros(0, dtype=np.float32)
         self._idle_h = np.zeros(0, dtype=np.float32)  # hours since its last brood
         self._heading = np.zeros(0, dtype=np.float32)  # direction it roams in, radians
@@ -206,8 +238,9 @@ class Fauna:
         self._compatible: Flags = np.zeros((0, 0), dtype=np.bool_)
         self._kills: Flags = np.zeros((0, 0), dtype=np.bool_)
         self._in_water: Flags = np.zeros(0, dtype=np.bool_)  # where each stood this tick
-        self._meal = np.zeros(0, dtype=np.float32)  # energy eaten this tick
-        self._meat = np.zeros(0, dtype=np.float32)  # of it, from meat (kills and carrion)
+        self._meal: Values = np.zeros(0, dtype=np.float32)  # energy eaten this tick
+        # Of it, from meat (kills and carrion).
+        self._meat: Values = np.zeros(0, dtype=np.float32)
         self._leftover = np.zeros(0, dtype=np.float32)  # meat mass a kill left, per victim
         # Read only, for the scene (R5): who killed each victim this tick (the hunter's id,
         # -1 for none), and the mother of each newborn of this tick's broods, by id.
@@ -274,6 +307,43 @@ class Fauna:
         if self._resting.size != self.count:
             return np.zeros(self.count, dtype=np.bool_)
         return self._resting
+
+    @property
+    def memory(self) -> NDArray[np.float32]:
+        """Places of fresh water each creature remembers, shape (creatures, memory_slots_max,
+        2), x and y in cells, NaN for an empty slot (needs step 5; empty with them off)."""
+        return self._memory
+
+    @property
+    def travelling(self) -> Flags:
+        """Creatures that went to a place they remember in the last tick (needs step 5)."""
+        if self._travelling.size != self.count:
+            return np.zeros(self.count, dtype=np.bool_)
+        return self._travelling
+
+    @property
+    def groups(self) -> NDArray[np.int64]:
+        """Each creature's group as of the last census (0: none; needs step 5, all 0 with the
+        needs off). Newborns are in their mother's."""
+        if self._group.size != self.count:
+            return np.zeros(self.count, dtype=np.int64)
+        return self._group
+
+    @property
+    def kinds(self) -> NDArray[np.int64]:
+        """Each creature's species as of the last census (0: not yet; needs step 5)."""
+        if self._species.size != self.count:
+            return np.zeros(self.count, dtype=np.int64)
+        return self._species
+
+    def set_census(self, species: NDArray[np.int64], groups: NDArray[np.int64]) -> None:
+        """Hook for the species census (needs step 5): each creature's species and group."""
+        if self._needs is None:
+            return
+        if species.shape != (self.count,) or groups.shape != (self.count,):
+            raise ValueError("a census has one species and one group per creature")
+        self._species = species.astype(np.int64).copy()
+        self._group = groups.astype(np.int64).copy()
 
     @property
     def age_hours(self) -> Values:
@@ -433,6 +503,7 @@ class Fauna:
         dead = self._hunt(rng, hours)
         if self._needs is not None:
             self._water_from_food()
+            self._fight(dead, ctx.t_ms)
         # The tick's own balance, before any breeding: what eating and moving earned.
         self._learn(self._energy - before, hours, ctx.t_ms)
         in_fire = self._burn(hours)
@@ -440,7 +511,8 @@ class Fauna:
         newborn = self._breed(rng, dead, hours)
         self._bury(dead, ctx.t_ms, killers=self._killer)
         if newborn is not None:
-            self._append(*newborn)
+            self._append(*newborn, inherit=self._inherit)
+            self._inherit = None
             # Who was born to whom (R5: the scene shows each newborn beside its mother).
             born = self._ids[self.count - self._mothers.size :]
             self._grown.append(
@@ -484,8 +556,17 @@ class Fauna:
             # as it always was.
             state["water"] = self._water.copy()
             state["gene_count"] = self._gene_count
+            # Step 5: memory of places, census, flight, fights.
+            state["memory"] = self._memory.copy()
+            state["memory_age"] = self._memory_age.copy()
+            state["species"] = self._species.copy()
+            state["group"] = self._group.copy()
+            state["flee_h"] = self._flee_h.copy()
+            state["fight_pairs"] = self._fight_pairs.copy()
+            state["fight_until_h"] = self._fight_until_h.copy()
         else:
-            del tally["thirst"]
+            for name in _NEEDS_TALLY:
+                del tally[name]
         return state
 
     def _state(self, tally: dict[str, int]) -> Tree:
@@ -573,6 +654,48 @@ class Fauna:
             self._water = full if saved is None else np.array(saved, dtype=np.float32)
         else:
             self._water = np.zeros(0, dtype=np.float32)
+        self._set_step5_state(tree)
+
+    def _set_step5_state(self, tree: Tree) -> None:
+        """Memory, census, flight and fights (needs step 5) from a save; a save without them
+        (the needs off, or written before step 5) reads as nothing remembered, no census
+        yet, nobody fleeing and no fight."""
+        n, needs = self.count, self._needs
+        slots = needs.memory_slots_max if needs is not None else 0
+        memory = np.full((n, slots, 2), np.nan, dtype=np.float32)
+        age = np.zeros((n, slots), dtype=np.float32)
+        saved = tree.get("memory") if needs is not None else None
+        if saved is not None:
+            # As many slots as this world's, the saved ones kept in order.
+            old = np.array(saved, dtype=np.float32).reshape(n, -1, 2)
+            old_age = np.array(tree["memory_age"], dtype=np.float32).reshape(n, -1)
+            k = min(slots, old.shape[1])
+            memory[:, :k], age[:, :k] = old[:, :k], old_age[:, :k]
+        self._memory, self._memory_age = memory, age
+        on = needs is not None
+
+        def ints(key: str) -> NDArray[np.int64]:
+            value = tree.get(key) if on else None
+            if value is None:
+                return np.zeros(n if on else 0, dtype=np.int64)
+            return np.array(value, dtype=np.int64)
+
+        self._species, self._group = ints("species"), ints("group")
+        flee = tree.get("flee_h") if on else None
+        self._flee_h = (
+            np.zeros(n if on else 0, dtype=np.float32)
+            if flee is None
+            else np.array(flee, dtype=np.float32)
+        )
+        pairs = tree.get("fight_pairs") if on else None
+        self._fight_pairs = np.array(
+            pairs if pairs is not None else np.zeros((0, 2)), dtype=np.int64
+        ).reshape(-1, 2)
+        until = tree.get("fight_until_h") if on else None
+        self._fight_until_h = np.array(until if until is not None else [], dtype=np.float64)
+        self._travelling = np.zeros(n, dtype=np.bool_)
+        self._travel_heading = np.full(n, np.nan, dtype=np.float32)
+        self._wounded = np.zeros(n, dtype=np.bool_)
 
     # -- a tick, step by step --
 
@@ -620,11 +743,16 @@ class Fauna:
             browse,
         )
         if self._needs is not None:
-            senses = self._sense_needs(senses)
+            senses = self._sense_needs(senses, hours)
+            self._share_vigilance(senses, distance)
         # Roaming: a heading that drifts slowly, so a creature with nothing to steer by
         # covers ground instead of jittering in place.
         turn = rng.normal(0.0, cfg.wander_turn * np.sqrt(hours), self.count)
         self._heading = (self._heading + turn).astype(np.float32)
+        if self._needs is not None:
+            # Travel (needs §6): the thirsty heads for the place it remembers.
+            travel = self._travelling
+            self._heading = np.where(travel, self._travel_heading, self._heading).astype(np.float32)
         roam = np.stack([np.cos(self._heading), np.sin(self._heading)], axis=1)
         if self._needs is not None:
             # The satiated do not roam (needs §5): the random heading is for the needy. The
@@ -663,6 +791,13 @@ class Fauna:
             S = brain.Sense
             called = (senses[:, [S.MATE_X, S.MATE_Y, S.THREAT_X, S.THREAT_Y]] != 0.0).any(axis=1)
             steering[self._resting & weak & ~called] = 0.0
+            steering = self._cohere(steering, senses)
+            # A loser of a fight flees at full speed the way it was sent.
+            fleeing = self._flee_h > 0
+            if fleeing.any():
+                away = np.stack([np.cos(self._heading), np.sin(self._heading)], axis=1)
+                steering[fleeing] = away[fleeing]
+                self._flee_h = np.maximum(self._flee_h - np.float32(hours), 0.0).astype(np.float32)
         torpid = self._torpid
         steering[torpid] = 0.0  # the torpid lie still
         rows, columns = creature.cells_of(self._positions, self._shape)
@@ -764,7 +899,7 @@ class Fauna:
         far = np.where(found, np.hypot(dx, dy), np.inf).astype(np.float32)
         return dx, dy, far
 
-    def _sense_needs(self, senses: brain.Senses) -> brain.Senses:
+    def _sense_needs(self, senses: brain.Senses, hours: float = 0.0) -> brain.Senses:
         """The needs' senses added to the brain's inputs, and who is satiated (resting).
 
         ``WATER`` is the reserve as a share of capacity; ``WATER_X/Y`` the way to the
@@ -789,10 +924,147 @@ class Fauna:
             & (share >= np.float32(needs.rest_water_share))
             & ~self._torpid
         )
-        self._searching = (urgency > 0) & ~seen & ~self._torpid
+        blind = (urgency > 0) & ~seen & ~self._torpid
+        # Memory (§6, step 5): what it sees now is remembered; thirsty with none in sense, it
+        # goes to the nearest place it remembers, sensed as if it saw it.
+        source = (self._positions + np.stack([dx, dy], axis=1)).astype(np.float32)
+        self._remember((far <= self._water_range()) & np.isfinite(far), source, far, hours)
+        mx, my, known = self._recall()
+        travel = blind & known
+        length = np.maximum(np.hypot(mx, my), np.float32(1e-6))
+        wide[travel, brain.Sense.WATER_X] = (mx / length * urgency)[travel]
+        wide[travel, brain.Sense.WATER_Y] = (my / length * urgency)[travel]
+        self._travelling = travel
+        self._travel_heading = np.where(travel, np.arctan2(my, mx), np.nan).astype(np.float32)
+        # Those that know nowhere search; travellers walk as fast, toward the place.
+        self._searching = blind
         smells = np.array(_FOOD_SMELLS, dtype=np.intp)
         wide[np.ix_(np.flatnonzero(self._resting), smells)] = 0.0
         return wide
+
+    # -- needs step 5: memory of places, groups, fights --
+
+    def _memory_slots(self) -> NDArray[np.intp]:
+        """How many places each creature can remember (its RANGE gene)."""
+        needs = self._needs
+        assert needs is not None
+        low, high = needs.memory_slots_min, needs.memory_slots_max
+        span = self._genes[:, NeedsGene.RANGE] * np.float32(high - low)
+        return np.clip(np.rint(low + span), low, high).astype(np.intp)
+
+    def _memory_reach(self) -> Values:
+        """How far from a place each creature still remembers it (cells; its RANGE gene)."""
+        needs = self._needs
+        assert needs is not None
+        d = 2.0 * (self._genes[:, NeedsGene.RANGE] - np.float32(NEEDS_GENE_NEUTRAL))
+        reach = np.float32(needs.memory_cells) * (1.0 + np.float32(needs.range_reach) * d)
+        return reach.astype(np.float32)
+
+    def _remember(
+        self, seen: Flags, source: NDArray[np.float32], far: Values, hours: float
+    ) -> None:
+        """Update what each creature remembers: places grow older; those out of its reach,
+        beyond its slots, or found dry (it stands by the place and has no water within
+        drinking reach) are forgotten; the water it sees (``seen``, at ``source``) is the
+        place it remembers within memory_merge_cells, seen again, or a new one in an empty
+        slot or the oldest."""
+        needs = self._needs
+        assert needs is not None
+        memory, age = self._memory, self._memory_age
+        slots = int(memory.shape[1])
+        if self.count == 0 or slots == 0:
+            return
+        age += np.float32(hours)
+        here = self._positions
+        apart = np.hypot(memory[..., 0] - here[:, None, 0], memory[..., 1] - here[:, None, 1])
+        allowed = np.arange(slots)[None, :] < self._memory_slots()[:, None]
+        dry = (far > np.float32(needs.drink_cells))[:, None] & (apart <= needs.drink_cells)
+        forget = (apart > self._memory_reach()[:, None]) | dry | ~allowed
+        memory[forget] = np.nan
+        age[forget] = 0.0
+        rows = np.flatnonzero(seen)
+        if rows.size == 0:
+            return
+        found = source[rows]
+        to = np.hypot(
+            memory[rows, :, 0] - found[:, None, 0], memory[rows, :, 1] - found[:, None, 1]
+        )
+        to = np.where(np.isnan(to), np.inf, to)
+        nearest = np.argmin(to, axis=1)
+        same = to[np.arange(rows.size), nearest] <= np.float32(needs.memory_merge_cells)
+        age[rows[same], nearest[same]] = 0.0
+        new = rows[~same]
+        if new.size == 0:
+            return
+        empty = np.isnan(memory[new, :, 0])
+        score = np.where(empty, np.inf, age[new])
+        score = np.where(allowed[new], score, -np.inf)
+        slot = np.argmax(score, axis=1)
+        memory[new, slot] = source[new]
+        age[new, slot] = 0.0
+
+    def _recall(self) -> tuple[Values, Values, Flags]:
+        """Offset (x, y) from each creature to the nearest place it remembers, and whether
+        it remembers any."""
+        n = self.count
+        memory = self._memory
+        if memory.shape[1] == 0 or n == 0:
+            zero = np.zeros(n, dtype=np.float32)
+            return zero, zero.copy(), np.zeros(n, dtype=np.bool_)
+        dx = memory[..., 0] - self._positions[:, None, 0]
+        dy = memory[..., 1] - self._positions[:, None, 1]
+        apart = np.where(np.isnan(dx), np.inf, np.hypot(dx, dy))
+        best = np.argmin(apart, axis=1)
+        rows = np.arange(n)
+        known = np.isfinite(apart[rows, best])
+        mx = np.where(known, dx[rows, best], 0.0).astype(np.float32)
+        my = np.where(known, dy[rows, best], 0.0).astype(np.float32)
+        return mx, my, known
+
+    def _share_vigilance(self, senses: brain.Senses, distance: NDArray[np.float32]) -> None:
+        """A threat sensed by one member of a group is sensed by every member within
+        vigilance_cells (in place): those that sense none take the strongest of theirs."""
+        needs = self._needs
+        assert needs is not None
+        group = self.groups
+        S = brain.Sense
+        threat = senses[:, [S.THREAT_X, S.THREAT_Y]]
+        strength = np.hypot(threat[:, 0], threat[:, 1])
+        alarmed = strength > 0
+        if not alarmed.any() or not (group > 0).any():
+            return
+        mates = (
+            (group[:, None] == group[None, :])
+            & (group[:, None] > 0)
+            & (distance <= np.float32(needs.vigilance_cells))
+            & alarmed[None, :]
+        )
+        np.fill_diagonal(mates, False)
+        score = np.where(mates, strength[None, :], -1.0)
+        best = np.argmax(score, axis=1)
+        take = (score[np.arange(self.count), best] > 0) & ~alarmed
+        senses[take, S.THREAT_X] = threat[best[take], 0]
+        senses[take, S.THREAT_Y] = threat[best[take], 1]
+
+    def _cohere(self, steering: NDArray[np.float32], senses: brain.Senses) -> NDArray[np.float32]:
+        """GREGARIOUS (step 5): a steering of cohesion × d toward the nearest of its kind (the
+        NEIGHBOUR sense) when that one is further than group_space_cells; d < 0 keeps it
+        away."""
+        needs = self._needs
+        assert needs is not None
+        if needs.cohesion <= 0.0:
+            return steering
+        S = brain.Sense
+        nx, ny = senses[:, S.NEIGHBOUR_X], senses[:, S.NEIGHBOUR_Y]
+        closeness = np.hypot(nx, ny)  # 1 - distance / sense range; 0 when none is in sense
+        apart = self._body.sense_range * (1.0 - closeness)
+        d = 2.0 * (self._genes[:, NeedsGene.GREGARIOUS] - np.float32(NEEDS_GENE_NEUTRAL))
+        pull = np.where(
+            (closeness > 0) & (apart > np.float32(needs.group_space_cells)) & ~self._torpid,
+            np.float32(needs.cohesion) * d / np.maximum(closeness, 1e-6),
+            0.0,
+        ).astype(np.float32)
+        return (steering + pull[:, None] * np.stack([nx, ny], axis=1)).astype(np.float32)
 
     def _thirst_and_drink(self, travelled: Values, hours: float) -> None:
         """Water burnt by living and walking; drunk within drink_cells of fresh water."""
@@ -806,9 +1078,21 @@ class Fauna:
         torpor = np.float32(cfg.hibernation_burn_share)
         lost = np.where(self._torpid, lost * torpor, lost) * body.water_drain  # WATER_ECONOMY
         capacity = self.water_capacity
-        _, _, far = self._to_water()
+        dx, dy, far = self._to_water()
         drinking = (far <= np.float32(needs.drink_cells)) & ~self._torpid
-        drunk = np.where(drinking, np.float32(needs.drink_rate * hours) * capacity, 0.0)
+        rate = np.where(drinking, np.float32(needs.drink_rate * hours), np.float32(0.0))
+        if drinking.any():
+            # Crowding at a source (step 5): beyond drinkers_per_source on one water cell,
+            # each drinks its share. Groups gather, so they pay it most.
+            at = np.flatnonzero(drinking)
+            rows = np.rint(self._positions[at, 1] + dy[at]).astype(np.int64)
+            columns = np.rint(self._positions[at, 0] + dx[at]).astype(np.int64)
+            _, which, crowd = np.unique(
+                rows * self._shape[1] + columns, return_inverse=True, return_counts=True
+            )
+            share = np.minimum(1.0, np.float32(needs.drinkers_per_source) / crowd[which])
+            rate[at] = rate[at] * share.astype(np.float32)
+        drunk = rate * capacity
         self._water = np.minimum(self._water - lost + drunk, capacity).astype(np.float32)
 
     def _water_from_food(self) -> None:
@@ -924,6 +1208,8 @@ class Fauna:
                 creature.reach(cfg, body.mass[victims]),
             )
             chance = chance * (np.float32(1.0) - np.float32(cfg.cover_protection) * cover)
+        if self._needs is not None and self._needs.pack_bonus > 0.0:
+            chance = chance * self._pack_factor(hunters, prey[hunters], distance)
         self._energy[hunters] -= np.float32(cfg.attack_cost) * body.mass[hunters]
         for k, hunter in enumerate(hunters.tolist()):
             victim = int(prey[hunter])
@@ -941,6 +1227,138 @@ class Fauna:
             # What the hunter could not eat is left for scavengers.
             self._leftover[victim] = np.float32(float(body.mass[victim]) - eaten / value)
         return dead
+
+    def _pack_factor(
+        self, hunters: NDArray[np.intp], victims: NDArray[np.intp], distance: NDArray[np.float32]
+    ) -> Values:
+        """Hunting in a pack (step 5): 1 + pack_bonus × helpers, the helpers being the other
+        hunters of each hunter's group within pack_reach_cells of its prey (at most
+        pack_most). The chance it multiplies is kept at most 1 by the caller's roll."""
+        needs = self._needs
+        assert needs is not None
+        group = self.groups
+        hunts = self._genes[:, Gene.DIET] >= np.float32(self._cfg.attack_min_diet)
+        mates = (
+            (group[hunters][:, None] == group[None, :])
+            & (group[hunters][:, None] > 0)
+            & hunts[None, :]
+            & (distance[victims] <= np.float32(needs.pack_reach_cells))
+        )
+        mates[np.arange(hunters.size), hunters] = False
+        helpers = np.minimum(mates.sum(axis=1), needs.pack_most).astype(np.float32)
+        return (1.0 + np.float32(needs.pack_bonus) * helpers).astype(np.float32)
+
+    def _fight(self, dead: NDArray[np.int8], t_ms: int) -> None:
+        """Fights (needs §7, step 5): rival adults of different species, neither the other's
+        prey, within fight_cells of each other where both need the same thing (water both
+        are short of, within contest_cells of it; food both are short of, where they stand)
+        fight, unless their two sides fought within fight_cooldown_days. Pairs are taken in
+        creature order. Every fight has a winner: the stronger side (summed attack and
+        defence), on a tie the older leader, then the one with more energy, then the lower
+        id. Both sides pay; the losers are wounded and flee. No draw is made."""
+        needs = self._needs
+        assert needs is not None
+        n = self.count
+        self._wounded = np.zeros(n, dtype=np.bool_)
+        species = self.kinds
+        now_h = t_ms / 3_600_000.0
+        live = self._fight_until_h > now_h
+        self._fight_pairs, self._fight_until_h = self._fight_pairs[live], self._fight_until_h[live]
+        if n < 2 or np.unique(species[species > 0]).size < 2:
+            return
+        body = self._body
+        able = (dead < 0) & self.adult & ~self._torpid & (self._flee_h <= 0) & (species > 0)
+        _, _, far = self._to_water()
+        water_share = self._water / np.maximum(self.water_capacity, 1e-9)
+        thirsty = (water_share < np.float32(needs.rest_water_share)) & (
+            far <= np.float32(needs.contest_cells)
+        )
+        rows, columns = creature.cells_of(self._positions, self._shape)
+        on_food = self._flora.grazeable()[rows, columns] > 0
+        hungry = (self._energy < np.float32(needs.rest_energy_share) * body.capacity) & on_food
+        _, distance = self._separations()
+        contest = (thirsty[:, None] & thirsty[None, :]) | (hungry[:, None] & hungry[None, :])
+        rival = (species[:, None] != species[None, :]) & ~self._kills & ~self._kills.T
+        close = distance <= np.float32(needs.fight_cells)
+        pairs = np.argwhere(np.triu(rival & close & contest & able[:, None] & able[None, :], 1))
+        if pairs.size == 0:
+            return
+        cooling = {(int(a), int(b)) for a, b in self._fight_pairs.tolist()}
+        fought = np.zeros(n, dtype=np.bool_)
+        new_pairs: list[tuple[int, int]] = []
+        strength = (body.attack + body.defence).astype(np.float64)
+        capacity = body.capacity
+        for i, j in pairs.tolist():
+            if fought[i] or fought[j]:
+                continue
+            key_i, key_j = self._side_key(i), self._side_key(j)
+            key = (min(key_i, key_j), max(key_i, key_j))
+            if key in cooling:
+                continue
+            free = able & ~fought
+            side_i = self._side(i, free, distance)
+            side_j = self._side(j, free & ~np.isin(np.arange(n), side_i), distance)
+            power_i, power_j = float(strength[side_i].sum()), float(strength[side_j].sum())
+            i_wins = (
+                power_i,
+                float(self._age_h[i]),
+                float(self._energy[i]),
+                -int(self._ids[i]),
+            ) > (power_j, float(self._age_h[j]), float(self._energy[j]), -int(self._ids[j]))
+            winners, losers = (side_i, side_j) if i_wins else (side_j, side_i)
+            both = np.concatenate([winners, losers])
+            self._energy[both] -= np.float32(needs.fight_cost) * capacity[both]
+            self._energy[losers] -= np.float32(needs.fight_wound) * capacity[losers]
+            fought[both] = True
+            self._wounded[both] = True
+            # The losers flee from the winners, at full speed for flee_hours.
+            centre = self._positions[winners].mean(axis=0)
+            away = self._positions[losers] - centre
+            self._heading[losers] = np.arctan2(away[:, 1], away[:, 0]).astype(np.float32)
+            self._flee_h[losers] = np.float32(needs.flee_hours)
+            cooling.add(key)
+            new_pairs.append(key)
+            fallen = losers[self._energy[losers] <= 0]
+            x, y = ((self._positions[i] + self._positions[j]) / 2.0).tolist()
+            self._grown.append(
+                CreaturesFought(
+                    t_ms,
+                    float(x),
+                    float(y),
+                    tuple(int(k) for k in self._ids[winners]),
+                    tuple(int(k) for k in self._ids[losers]),
+                    int(species[winners[0]]),
+                    int(species[losers[0]]),
+                    power_i if i_wins else power_j,
+                    power_j if i_wins else power_i,
+                    tuple(int(k) for k in self._ids[fallen]),
+                )
+            )
+        if new_pairs:
+            until = now_h + needs.fight_cooldown_days * _HOURS_PER_DAY
+            self._fight_pairs = np.concatenate(
+                [self._fight_pairs, np.array(new_pairs, dtype=np.int64).reshape(-1, 2)]
+            )
+            self._fight_until_h = np.concatenate(
+                [self._fight_until_h, np.full(len(new_pairs), until, dtype=np.float64)]
+            )
+
+    def _side_key(self, i: int) -> int:
+        """Who a side is, for the fights' cooldown: its group, or the lone creature (-id)."""
+        group = int(self.groups[i])
+        return group if group > 0 else -int(self._ids[i])
+
+    def _side(self, i: int, free: Flags, distance: NDArray[np.float32]) -> NDArray[np.intp]:
+        """Creature ``i`` and the ``free`` members of its group within side_cells of it, ``i``
+        first."""
+        needs = self._needs
+        assert needs is not None
+        group = self.groups
+        if group[i] <= 0:
+            return np.array([i], dtype=np.intp)
+        near = free & (group == group[i]) & (distance[i] <= np.float32(needs.side_cells))
+        near[i] = False
+        return np.concatenate([[i], np.flatnonzero(near)]).astype(np.intp)
 
     def _learn(self, gained: Values, hours: float, t_ms: int) -> None:
         """Learn from the tick's energy balance, and follow how the young fend for
@@ -1004,6 +1422,10 @@ class Fauna:
         if in_fire is not None:
             dead[starved & in_fire] = Death.BURNT
             starved &= ~in_fire
+        if self._needs is not None and self._wounded.size == dead.size:
+            # Left with no energy by a fight it lost (or won, at a cost it could not pay).
+            dead[starved & self._wounded] = Death.FOUGHT
+            starved &= ~self._wounded
         dead[starved & self._in_water] = Death.DROWNED
         dead[starved & ~self._in_water] = Death.STARVED
         if self._needs is not None:
@@ -1125,6 +1547,14 @@ class Fauna:
         forms = [_LOW_GAIN, _WOODY_GAIN]
         learned[:, forms] = (copied * self._learned[mother][:, forms]).astype(np.float32)
         self._mothers = self._ids[mother].copy()
+        if self._needs is not None:
+            # Step 5: what the young take from their mother (read before the dead go).
+            self._inherit = (
+                self._memory[mother].copy(),
+                self._memory_age[mother].copy(),
+                self._species[mother].copy(),
+                self._group[mother].copy(),
+            )
         return (
             positions, energy, genes, weights, slots, self._origin[mother], generation, learned,
         )  # fmt: skip
@@ -1143,7 +1573,7 @@ class Fauna:
             dead == Death.KILLED,
             self._leftover,
             np.where(
-                (dead == Death.STARVED) | (dead == Death.OLD_AGE),
+                (dead == Death.STARVED) | (dead == Death.OLD_AGE) | (dead == Death.FOUGHT),
                 np.float32(cfg.carcass_share) * self._body.mass,
                 0.0,
             ),
@@ -1195,11 +1625,20 @@ class Fauna:
         self.tally.drowned += int(causes[Death.DROWNED])
         self.tally.burnt += int(causes[Death.BURNT])
         self.tally.thirst += int(causes[Death.THIRST])
+        self.tally.fought += int(causes[Death.FOUGHT])
         keep = ~gone
         if self._needs is not None:
             self._water = self._water[keep]
             if self._resting.size == keep.size:
                 self._resting = self._resting[keep]
+            self._memory, self._memory_age = self._memory[keep], self._memory_age[keep]
+            self._species, self._group = self._species[keep], self._group[keep]
+            self._flee_h = self._flee_h[keep]
+            if self._travelling.size == keep.size:
+                self._travelling = self._travelling[keep]
+                self._travel_heading = self._travel_heading[keep]
+            if self._wounded.size == keep.size:
+                self._wounded = self._wounded[keep]
         self._positions, self._energy = self._positions[keep], self._energy[keep]
         self._age_h, self._idle_h = self._age_h[keep], self._idle_h[keep]
         self._heading = self._heading[keep]
@@ -1238,6 +1677,8 @@ class Fauna:
         origin: NDArray[np.int32],
         generation: NDArray[np.int32],
         learned: NDArray[np.float32] | None = None,
+        inherit: tuple[NDArray[np.float32], Values, NDArray[np.int64], NDArray[np.int64]]
+        | None = None,
     ) -> None:
         cfg, count, old = self._cfg, int(energy.size), self.count
         ids = np.arange(self._next_id, self._next_id + count, dtype=np.int64)
@@ -1265,6 +1706,28 @@ class Fauna:
             self._water = np.concatenate([self._water, self.water_capacity[old:]])
             if self._resting.size == old:
                 self._resting = np.concatenate([self._resting, np.zeros(count, np.bool_)])
+            # Step 5: newborns take their mother's memory, species and group; newcomers
+            # know nowhere and belong to nothing yet.
+            places = int(self._memory.shape[1])
+            if inherit is None:
+                memory = np.full((count, places, 2), np.nan, dtype=np.float32)
+                age = np.zeros((count, places), dtype=np.float32)
+                kind = np.zeros(count, dtype=np.int64)
+                group = np.zeros(count, dtype=np.int64)
+            else:
+                memory, age, kind, group = inherit
+            self._memory = np.concatenate([self._memory, memory]).astype(np.float32)
+            self._memory_age = np.concatenate([self._memory_age, age]).astype(np.float32)
+            self._species = np.concatenate([self._species, kind]).astype(np.int64)
+            self._group = np.concatenate([self._group, group]).astype(np.int64)
+            self._flee_h = np.concatenate([self._flee_h, np.zeros(count, np.float32)])
+            no = np.zeros(count, dtype=np.bool_)
+            if self._travelling.size == old:
+                self._travelling = np.concatenate([self._travelling, no])
+                heading = np.full(count, np.nan, dtype=np.float32)
+                self._travel_heading = np.concatenate([self._travel_heading, heading])
+            if self._wounded.size == old:
+                self._wounded = np.concatenate([self._wounded, no])
         # Newcomers have learned nothing of their own (newborns may carry a share of their
         # mother's plant preferences), and expect to burn their resting metabolism.
         nothing = np.zeros((count, brain.LEARNED_COUNT), dtype=np.float32)

@@ -37,6 +37,14 @@ class GodPower(InputEvent):
 
 
 @dataclass(frozen=True)
+class Drought(InputEvent):
+    """No rain falls for ``days`` from now (needs step 5): a test or a tool staging a
+    drought; the island's own weather never sends it. Rain falling now stops."""
+
+    days: float
+
+
+@dataclass(frozen=True)
 class PowerLost(InputEvent):
     """Mains power was lost; the device is running on its UPS."""
 
@@ -150,7 +158,8 @@ class CreaturesDied(OutputEvent):
     """Creatures died in one tick (R5: the scene shows each death by its cause). Each id in
     ``ids`` died of the cause at the same place in ``causes``: ``starved``, ``old_age``,
     ``killed`` (by a hunter), ``drowned``, ``burnt``, ``blast`` (a meteor, or a cone or
-    crater rising under it) or ``thirst`` (needs, ADR 0026: only with them on)."""
+    crater rising under it), ``thirst`` (needs, ADR 0026: only with them on) or ``fought``
+    (lost a fight and was left with no energy; needs step 5)."""
 
     ids: tuple[int, ...]
     causes: tuple[str, ...]
@@ -167,6 +176,25 @@ class CreaturesBorn(OutputEvent):
 
     ids: tuple[int, ...]
     parents: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class CreaturesFought(OutputEvent):
+    """Two sides of different species fought over water or food near cell (x, y) (needs
+    step 5, only with them on). Every fight has a winner: ``winners`` and ``losers`` are the
+    ids of each side (a lone creature, or the members of its group nearby), of species
+    ``winner_species`` and ``loser_species``, with strengths (summed attack and defence)
+    ``winner_strength`` and ``loser_strength``; ``fallen`` are the losers left dead by it."""
+
+    x: float
+    y: float
+    winners: tuple[int, ...]
+    losers: tuple[int, ...]
+    winner_species: int
+    loser_species: int
+    winner_strength: float
+    loser_strength: float
+    fallen: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

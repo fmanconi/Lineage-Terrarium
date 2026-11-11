@@ -994,6 +994,72 @@ reserve_burn = 0.15
 # places, groups); until then they are cost alone, kept small.
 cost_range = 0.03
 cost_gregarious = 0.03
+# --- Drought (step 5) ---
+# Lakes are filled by the rain. Each hour without rain adds to a count of dry hours; each hour
+# of rain takes lake_refill_per_rain_hour of them away (a day of rain refills a week's loss in
+# 7 hours). After lake_dry_after_days of dry days a lake loses lake_dry_rate of its depth a
+# day (height units), at most lake_dry_max: a lake shallower than that dries, deeper ones
+# shrink from the shore. Read once a sim-day, on the terrain tick. Springs never dry.
+lake_dry_after_days = 7.0
+lake_dry_rate = 0.002
+lake_dry_max = 0.05
+lake_refill_per_rain_hour = 24.0
+# --- Memory of places and travel (§6, step 5) ---
+# A creature remembers the fresh water it has seen: up to memory_slots_min (RANGE gene 0) …
+# memory_slots_max (RANGE 1) places, each kept while it is within memory_cells × (1 +
+# range_reach × d) cells of it (d = 2 × (RANGE − 0.5)) and forgotten when it finds it dry. A
+# place seen within memory_merge_cells of one remembered is the same place. Thirsty with no
+# water in sense, it travels to the nearest place it remembers (its WATER_X/Y sense points
+# there, it walks at search_share); with none it searches as before. Newborns copy their
+# mother's.
+memory_slots_min = 1
+memory_slots_max = 5
+memory_cells = 60.0
+range_reach = 0.5
+memory_merge_cells = 6.0
+# --- Groups (§7, step 5) ---
+# Once a sim-day, after the species census, creatures of one species linked by steps of at
+# most group_link_cells (cells) form a group of at least group_min_members, with an id that
+# persists (the one most of its members had). Newborns take their mother's.
+group_link_cells = 4.0
+group_min_members = 2
+# GREGARIOUS: a steering of cohesion × d toward the nearest of its kind (its NEIGHBOUR sense)
+# when that one is further than group_space_cells; below 0.5 it keeps away instead.
+cohesion = 0.3
+group_space_cells = 2.0
+# Vigilance: a threat sensed by one member is sensed by every member within vigilance_cells.
+vigilance_cells = 6.0
+# Hunting in a pack: kill chance × (1 + pack_bonus × helpers), the helpers being members of
+# the hunter's group within pack_reach_cells of the prey, at most pack_most.
+pack_bonus = 0.25
+pack_reach_cells = 3.0
+pack_most = 3
+# The cost: up to drinkers_per_source creatures drink at full rate from one water cell; more,
+# and each drinks drinkers_per_source / drinkers of it.
+drinkers_per_source = 3.0
+# --- Fights (§7, step 5) ---
+# Rivals (adults of different species, neither the other's prey) within fight_cells of each
+# other fight where both need the same thing: within contest_cells of fresh water when both are
+# below rest_water_share, or on food when both are below rest_energy_share. A side is the
+# creature and the members of its group within side_cells of it; strength the sum of attack
+# and defence. Every member pays fight_cost of its energy capacity, the losers fight_wound
+# more and flee for flee_hours (a loser left with no energy dies, cause "fought"). A tie goes
+# to the older leader, then the one with more energy, then the lower id. The same two sides
+# (groups, or lone creatures) do not fight again within fight_cooldown_days (N8).
+fight_cells = 1.5
+contest_cells = 3.0
+side_cells = 4.0
+fight_cost = 0.03
+fight_wound = 0.2
+flee_hours = 2.0
+fight_cooldown_days = 1.0
+# The chronicle tells a fight at fight_importance, at fight_notable_importance when
+# fight_notable_members or more fought or one died; once per pair of species per
+# fight_gap_days.
+fight_importance = 2
+fight_notable_importance = 3
+fight_notable_members = 6
+fight_gap_days = 7.0
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

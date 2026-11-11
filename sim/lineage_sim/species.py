@@ -27,13 +27,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
 
 from lineage_sim.clock import MS_PER_DAY, MS_PER_SECOND
-from lineage_sim.config import SpeciesConfig
+from lineage_sim.config import NeedsConfig, SpeciesConfig
 from lineage_sim.events import InputEvent, OutputEvent, SpeciesBorn, SpeciesExtinct
 from lineage_sim.fauna import genome as gn
 from lineage_sim.fauna.genome import GENE_COUNT, Gene
@@ -74,6 +74,69 @@ class Population(Protocol):
 
     @property
     def origin(self) -> NDArray[np.int32]: ...
+
+
+@runtime_checkable
+class Herd(Population, Protocol):
+    """A population that lives in groups (needs step 5): where each is, the group it was in
+    (0: none), and the hook the census hands species and groups back through."""
+
+    @property
+    def positions(self) -> NDArray[np.float32]: ...
+
+    @property
+    def groups(self) -> Ids: ...
+
+    def set_census(self, species: Ids, groups: Ids) -> None: ...
+
+
+def find_groups(
+    positions: NDArray[np.float32],
+    species: Ids,
+    previous: Ids,
+    link_cells: float,
+    min_members: int,
+    next_id: int,
+) -> tuple[Ids, int]:
+    """Groups of creatures (needs §7), found as species are: creatures of one species linked,
+    directly or through others, by steps of at most ``link_cells`` cells, at least
+    ``min_members`` of them. Returns each creature's group (0: none) and the next free id.
+
+    A group keeps the id most of its members had (``previous``; ties to the smaller id),
+    unless a larger group claimed it first; largest groups first, equal sizes by their first
+    member. Every other group takes a new id."""
+    n = int(positions.shape[0])
+    groups = np.zeros(n, dtype=np.int64)
+    clusters: list[NDArray[np.intp]] = []
+    for kind in np.unique(species[species > 0]).tolist():
+        members = np.flatnonzero(species == kind)
+        if members.size < min_members:
+            continue
+        offsets = positions[members][None, :, :] - positions[members][:, None, :]
+        linked = np.hypot(offsets[..., 0], offsets[..., 1]) <= np.float32(link_cells)
+        label = components(linked)
+        for root in np.unique(label).tolist():
+            cluster = members[label == root]
+            if cluster.size >= min_members:
+                clusters.append(cluster)
+    clusters.sort(key=lambda c: (-int(c.size), int(c[0])))
+    claimed: set[int] = set()
+    for cluster in clusters:
+        before = previous[cluster]
+        before = before[before > 0]
+        ident = 0
+        if before.size:
+            values, counts = np.unique(before, return_counts=True)
+            # The most common previous id; np.unique sorts, so argmax takes the smaller on ties.
+            best = int(values[int(np.argmax(counts))])
+            if best not in claimed:
+                ident = best
+        if ident == 0:
+            ident = next_id
+            next_id += 1
+        claimed.add(ident)
+        groups[cluster] = ident
+    return groups, next_id
 
 
 @dataclass(frozen=True)
@@ -172,11 +235,18 @@ class Species:
     """The species subsystem. Read the phylogeny through `records`."""
 
     def __init__(
-        self, cfg: SpeciesConfig, population: Population, predator_min_diet: float = 1.0
+        self,
+        cfg: SpeciesConfig,
+        population: Population,
+        predator_min_diet: float = 1.0,
+        needs: NeedsConfig | None = None,
     ) -> None:
         self._cfg = cfg
         self._predator_diet = predator_min_diet
         self._population = population
+        # Groups (needs step 5): found at each census of a herd, only with the needs on.
+        self._needs = needs if needs is not None and needs.enabled else None
+        self._next_group = 1
         # Living creatures known at the last census, by id (sorted), and their species.
         self._creatures: Ids = np.zeros(0, dtype=np.int64)
         self._labels: Ids = np.zeros(0, dtype=np.int64)
@@ -270,12 +340,25 @@ class Species:
         order = np.argsort(ids, kind="stable")
         self._creatures = ids[order].astype(np.int64)
         self._labels = labels[order]
+        needs = self._needs
+        if needs is not None and isinstance(population, Herd):
+            groups, self._next_group = find_groups(
+                population.positions, labels, population.groups, needs.group_link_cells,
+                needs.group_min_members, self._next_group,
+            )  # fmt: skip
+            population.set_census(labels, groups)
         return outputs
 
     def handle(self, event: InputEvent, ctx: Context) -> list[OutputEvent]:
         return []
 
     def get_state(self) -> Tree:
+        state = self._state()
+        if self._needs is not None:
+            state["next_group"] = self._next_group  # groups exist only with the needs on
+        return state
+
+    def _state(self) -> Tree:
         return {
             "creatures": self._creatures.copy(),
             "labels": self._labels.copy(),
@@ -301,6 +384,7 @@ class Species:
         self._members = np.array(tree["members"], dtype=np.int32)
         self._peak = np.array(tree["peak"], dtype=np.int32)
         self._divided_s = np.array(tree["divided_s"], dtype=np.float64)
+        self._next_group = int(tree.get("next_group", 1))
         names: list[str] = list(tree["names"])
         # Rows as wide as they were saved (one row per name), then as the population's: the
         # needs' genes added at their neutral value or dropped (step 4).
