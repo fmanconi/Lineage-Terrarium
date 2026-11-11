@@ -18,6 +18,7 @@ from lineage_sim.events import (
     CreaturesArrived,
     CreaturesBorn,
     CreaturesDied,
+    CreaturesFought,
     EarthquakeStruck,
     FireEnded,
     FireStarted,
@@ -223,6 +224,11 @@ def creatures_message(
         message["energy"] = (
             np.clip(np.floor(share * ENERGY_STEPS), 0, ENERGY_STEPS - 1).astype(int).tolist()
         )
+    # Groups (needs step 5): the sim's own, one per id, only in a world with the needs on.
+    if getattr(fauna, "needs", None) is not None:
+        groups = getattr(fauna, "groups", None)
+        if groups is not None:
+            message["groups"] = [int(group) for group in np.asarray(groups)]
     if died:
         message["died"] = died
     if landed:
@@ -390,6 +396,16 @@ def _event(output: OutputEvent) -> dict[str, Any] | None:
         }
     if isinstance(output, WorldBegan):
         return {"kind": "world_began", **at, "world": int(output.world), "seed": int(output.seed)}
+    if isinstance(output, CreaturesFought):
+        return {
+            "kind": "fight",
+            **at,
+            "x": round(float(output.x), 3),
+            "y": round(float(output.y), 3),
+            "winners": [int(ident) for ident in output.winners],
+            "losers": [int(ident) for ident in output.losers],
+            "fallen": [int(ident) for ident in output.fallen],
+        }
     return None
 
 

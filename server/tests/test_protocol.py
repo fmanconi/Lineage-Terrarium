@@ -178,6 +178,32 @@ def test_the_needs_genes_travel_only_with_the_needs_on(world: World) -> None:
     assert all(len(entry["genome"]) == len(message["genes"]) for entry in born)
 
 
+def test_groups_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, step 5: the sim's groups, one per creature, only with the needs on."""
+    assert "groups" not in encode.creatures_message(world)
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    on.step(86_400)  # a census: groups are found
+    message = encode.creatures_message(on)
+    assert errors(message, SCHEMA) == []
+    assert message["groups"] == on.fauna.groups.tolist()
+    assert len(message["groups"]) == len(message["ids"])
+
+
+def test_a_fight_is_an_event_with_its_winners_and_losers() -> None:
+    from lineage_sim.events import CreaturesFought
+
+    fight = CreaturesFought(9, 12.5, 30.25, (4, 5), (7,), 2, 3, 1.5, 0.8, (7,))
+    message = encode.events_message([fight])
+    assert message is not None
+    assert errors(message, SCHEMA) == []
+    assert message["events"] == [
+        {"kind": "fight", "t_ms": 9, "x": 12.5, "y": 30.25, "winners": [4, 5], "losers": [7],
+         "fallen": [7]}
+    ]  # fmt: skip
+
+
 def test_messages_are_pure_functions_of_the_world(world: World) -> None:
     assert encode.connect_messages(world) == encode.connect_messages(world)
 
