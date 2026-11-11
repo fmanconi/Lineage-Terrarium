@@ -754,8 +754,8 @@ class NeedsConfig:
     # Drought (step 5): shallow lakes dry when the rain fails.
     lake_dry_after_days: float = 7.0
     lake_dry_rate: float = 0.002
-    lake_dry_max: float = 0.05
-    lake_refill_per_rain_hour: float = 24.0
+    lake_dry_max: float = 0.03
+    lake_refill_per_rain_hour: float = 240.0
     # Memory of places and travel (step 5, §6).
     memory_slots_min: int = 1
     memory_slots_max: int = 5

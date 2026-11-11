@@ -219,7 +219,9 @@ Do not create directories outside this layout without updating this file.
     `--fork-days 60 --fork-length 28` to fork every 60 days with learning on and off, M5;
     `--schedule office` to play the owner's presence: `always`, `office`, `office-august`,
     `conference`, M8; worlds that end go to `runs/<id>/archives/<seed>/`, M10;
-    `--press-every-days 7` presses the god-power button weekly at the desk, M11)
+    `--press-every-days 7` presses the god-power button weekly at the desk, M11;
+    `--drought-day 600 --drought-days 30` stages a drought and measures how far each species
+    moves over it, `--drought-control` the same window without one, needs N6)
   - `uv run python -m tools.report <milestone> --runs runs/<id>`
     (`--baseline runs/<id>` for ablation reports, M5: the run with the mechanism off;
     M8 takes the office run and `--baseline` once per other schedule; M11 takes the tuned
