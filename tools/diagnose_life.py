@@ -23,6 +23,10 @@ fauna tick (10 sim-minutes) at a time, and prints:
   WATER_ECONOMY and RESERVE of each species of at least 5, **N4** (how many species are
   pairwise at least 0.3 apart in mean WATER_ECONOMY), and each gene's mean over the run
   from ``runs/<id>/seeds/<seed>.npz`` (written by ``tools.fastforward``).
+* with the needs on, **groups and fights** (step 5): N7, the share of creatures in a group
+  of at least 3, over all and among gregarious species (mean GREGARIOUS above 0.5), at
+  each tick of the window; N8, the fights of the window: every one has a winner, and no
+  pair of sides fights again within the cooldown; travel to remembered water.
 
 Read-only: nothing is written but the printed report.
 """
@@ -34,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 from lineage_sim.config import parse_config
-from lineage_sim.events import CreaturesDied
+from lineage_sim.events import CreaturesDied, CreaturesFought
 from lineage_sim.fauna.genome import NeedsGene
 from lineage_sim.state import io
 from lineage_sim.world import World
@@ -58,6 +62,9 @@ def main() -> None:
     trail: dict[int, list[tuple[float, float]]] = {}
     last_seen: dict[int, tuple[float, float, float]] = {}  # id -> life share, energy share, adult
     causes: dict[str, int] = {}
+    fights: list[CreaturesFought] = []
+    grouped: list[tuple[float, float]] = []  # N7 per tick: all, gregarious species
+    travel: list[float] = []
     sated_ticks = sated_still = all_ticks = 0
     before = fauna.positions.copy(), fauna.ids.copy()
     for _ in range(ticks):
@@ -65,6 +72,11 @@ def main() -> None:
             if isinstance(output, CreaturesDied):
                 for cause in output.causes:
                     causes[cause] = causes.get(cause, 0) + 1
+            elif isinstance(output, CreaturesFought):
+                fights.append(output)
+        if fauna.needs is not None and fauna.count:
+            grouped.append(group_shares(world))
+            travel.append(float(fauna.travelling.mean()))
         # Satiated in the tick just stepped, and whether it moved in it.
         if fauna.needs is not None:
             sated = fauna.resting
@@ -164,6 +176,7 @@ def main() -> None:
     )
     if fauna.needs is not None:
         needs_genes(world, args.run / "seeds" / f"{args.seed}.npz")
+        places_groups_fights(world, grouped, travel, fights)
 
 
 # A species counts for N4 with at least this many living members (a stray is no strategy).
@@ -234,6 +247,72 @@ def needs_genes(world: World, series_path: Path) -> None:
             values = ", ".join(f"{gene.name} {float(data[n][at]):.2f}"
                                for gene, n in zip(NeedsGene, names, strict=True))  # fmt: skip
             print(f"  year {years[at]:.1f}: {values}")
+
+
+# N7: a group of at least this many members counts; gregarious species are above GREGARIOUS.
+N7_LEAST = 3
+GREGARIOUS = 0.5
+
+
+def group_shares(world: World) -> tuple[float, float]:
+    """Share of creatures in a group of at least N7_LEAST: of all, and of the members of
+    gregarious species (NaN when there are none)."""
+    fauna = world.fauna
+    groups = fauna.groups
+    labels, sizes = np.unique(groups[groups > 0], return_counts=True)
+    big = np.isin(groups, labels[sizes >= N7_LEAST])
+    species = world.species.labels_now()
+    gregarious = np.zeros(fauna.count, dtype=bool)
+    for kind in np.unique(species[species > 0]).tolist():
+        members = species == kind
+        if float(fauna.genes[members, NeedsGene.GREGARIOUS].mean()) > GREGARIOUS:
+            gregarious |= members
+    among = float(big[gregarious].mean()) if gregarious.any() else float("nan")
+    return float(big.mean()), among
+
+
+def places_groups_fights(
+    world: World,
+    grouped: list[tuple[float, float]],
+    travel: list[float],
+    fights: list[CreaturesFought],
+) -> None:
+    """Needs step 5: N7 over the window, travel, and N8 from the window's fights."""
+    fauna = world.fauna
+    if grouped:
+        shares = np.array(grouped, dtype=np.float64)
+        among = shares[:, 1][~np.isnan(shares[:, 1])]
+        told = f"{np.median(among):.0%}" if among.size else "none gregarious"
+        print(
+            f"N7: in a group of >= {N7_LEAST}, median over the window: all "
+            f"{np.median(shares[:, 0]):.0%}, gregarious species {told} "
+            f"(in {among.size} of {len(grouped)} ticks)"
+        )
+    if fauna.count:
+        known = (~np.isnan(fauna.memory[..., 0])).sum(axis=1)
+        print(
+            f"memory: places remembered now, mean {known.mean():.2f}; travelling to one, "
+            f"mean share of ticks {np.mean(travel) if travel else 0.0:.1%}"
+        )
+    needs = fauna.needs
+    assert needs is not None
+    cooldown_ms = needs.fight_cooldown_days * 86_400_000
+    last: dict[tuple[tuple[int, ...], tuple[int, ...]], int] = {}
+    repeats = 0
+    for fight in fights:
+        sides = tuple(sorted((tuple(sorted(fight.winners)), tuple(sorted(fight.losers)))))
+        key = (sides[0], sides[1])
+        if key in last and fight.t_ms - last[key] < cooldown_ms:
+            repeats += 1
+        last[key] = fight.t_ms
+    decided = sum(1 for f in fights if f.winners and f.losers)
+    fallen = sum(len(f.fallen) for f in fights)
+    size = np.mean([len(f.winners) + len(f.losers) for f in fights]) if fights else 0.0
+    share = decided / len(fights) if fights else 1.0
+    print(
+        f"N8: {len(fights)} fights in the window, {share:.0%} with a winner, {repeats} "
+        f"repeated within the cooldown; {fallen} fell; mean {size:.1f} fighters a fight"
+    )
 
 
 if __name__ == "__main__":

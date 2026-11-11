@@ -36,6 +36,11 @@ light the gadget will give it (M8). Each day's light is recorded (``_presence_da
 With ``--press-every-days N`` the owner also presses the god-power button in their first
 hour at the desk once N days have passed since the last press (M11; the owner expects to
 press about once a week): the island chooses the power.
+
+With ``--drought-day N`` a drought is staged at the start of day N (`Drought`: no rain for
+``--drought-days``, 30 by default; the island's own weather is otherwise untouched), and the
+centre of every species is measured at its start and end (``_drought_shift``, needs step 5,
+N6); ``--drought-control`` measures the same window with no drought staged.
 """
 
 from __future__ import annotations
@@ -55,6 +60,8 @@ from lineage_sim.config import Config, parse_config
 from lineage_sim.events import (
     CraterFormed,
     CreaturesArrived,
+    CreaturesFought,
+    Drought,
     EarthquakeStruck,
     FireEnded,
     GodPower,
@@ -147,6 +154,15 @@ PRESENCE_DAILY_COLUMNS = ("light", "present_hours")
 # kind (index into `lineage_sim.chronicle.KINDS`) and species (0: none). The texts are in
 # ``_chronicle_text``, row for row.
 CHRONICLE_COLUMNS = ("day", "importance", "kind", "species")
+# Columns of the drought table (``_drought_shift``, needs step 5, N6): one row per species of
+# at least DROUGHT_MIN_MEMBERS alive at the start of the window: its id, members at the start
+# and the end (0: gone), its centre (mean position, cells) at both, and how far it moved;
+# then the lake cells at the start and the end, the springs, and whether a drought was staged.
+DROUGHT_COLUMNS = (
+    "species", "members_start", "members_end", "x_start", "y_start", "x_end", "y_end", "shift",
+    "lake_cells_start", "lake_cells_end", "springs", "staged",
+)  # fmt: skip
+DROUGHT_MIN_MEMBERS = 5
 DAY_MS = DAY_S * 1000
 _LOW_GAIN = brain.FOLLOWED.index(Sense.LOW_X)
 _WOODY_GAIN = brain.FOLLOWED.index(Sense.WOODY_X)
@@ -269,6 +285,50 @@ class SeedJob:
     fork_length: int = 28
     schedule: str = "always"
     press_every_days: int = 0
+    drought_day: int = 0  # 0: none
+    drought_days: int = 30
+    drought_control: bool = False
+
+
+Centres = dict[int, tuple[int, float, float]]
+
+
+def species_centres(world: World) -> Centres:
+    """Members and centre (mean x, y in cells) of every species alive now."""
+    labels = world.species.labels_now()
+    positions = world.fauna.positions
+    centres: Centres = {}
+    for species in np.unique(labels[labels > 0]).tolist():
+        members = labels == species
+        x, y = positions[members].mean(axis=0).tolist()
+        centres[int(species)] = (int(members.sum()), float(x), float(y))
+    return centres
+
+
+def drought_rows(
+    before: Centres, after: Centres, lakes: tuple[int, int], springs: int, staged: bool
+) -> list[list[float]]:
+    """`DROUGHT_COLUMNS` rows: how far each species of at least DROUGHT_MIN_MEMBERS moved."""
+    rows: list[list[float]] = []
+    for species, (members, x0, y0) in sorted(before.items()):
+        if members < DROUGHT_MIN_MEMBERS:
+            continue
+        end, x1, y1 = after.get(species, (0, np.nan, np.nan))
+        shift = float(np.hypot(x1 - x0, y1 - y0)) if end else np.nan
+        rows.append([
+            float(species), float(members), float(end), x0, y0, x1, y1, shift,
+            float(lakes[0]), float(lakes[1]), float(springs), float(staged),
+        ])  # fmt: skip
+    return rows
+
+
+def group_share(groups: np.ndarray, least: int = 3) -> float:
+    """Share of creatures in a group of at least ``least`` (needs step 5, N7)."""
+    if groups.size == 0:
+        return np.nan
+    labels, sizes = np.unique(groups[groups > 0], return_counts=True)
+    big = set(labels[sizes >= least].tolist())
+    return float(np.isin(groups, list(big)).mean()) if big else 0.0
 
 
 def epoch_unix_ms(start: dt.date) -> int:
@@ -347,12 +407,16 @@ class Probes:
         self.presence_daily: list[list[float]] = []
         self._world = 1  # number of the world last counted
         self.counts |= {"species_splits": 0, "species_arrivals": 0, "species_extinctions": 0}
+        # Fights since the run began (needs step 5; a series only in runs with the needs on).
+        self.fights = 0
 
     def observe(self, outputs: list[OutputEvent], step_s: float) -> None:
         for name, kind in EVENT_SERIES.items():
             self.counts[name] += sum(isinstance(o, kind) for o in outputs)
         for output in outputs:
-            if isinstance(output, SpeciesBorn):
+            if isinstance(output, CreaturesFought):
+                self.fights += 1
+            elif isinstance(output, SpeciesBorn):
                 self.counts["species_splits" if output.parent else "species_arrivals"] += 1
             elif isinstance(output, SpeciesExtinct):
                 self.counts["species_extinctions"] += 1
@@ -432,6 +496,8 @@ class Probes:
             name = (gene.name or "").lower()
             row[f"rare_{name}"] = float(np.count_nonzero(alive & ((flora.rare & gene) != 0)))
         row |= self._fauna_row(world)
+        if world.fauna.needs is not None:
+            row["fights"] = float(self.fights)
         row["species_alive"] = float(world.species.alive_count)
         row["species_ever"] = float(world.species.count)
         row["world"] = float(world.number)
@@ -470,6 +536,10 @@ class Probes:
             share = fauna.water / np.maximum(fauna.water_capacity, 1e-9)
             row["water_share"] = float(share.mean()) if n else np.nan
             row["resting_share"] = float(fauna.resting.mean()) if n else np.nan
+            # Step 5: groups (N7), travel to remembered water, deaths in fights.
+            row["group_share_3"] = group_share(fauna.groups) if n else np.nan
+            row["travelling_share"] = float(fauna.travelling.mean()) if n else np.nan
+            row["deaths_fought"] = float(tally.fought)
         row["form_bias_inherited"], row["form_bias_learned"] = (
             form_bias(world) if n else (np.nan, np.nan)
         )
@@ -596,6 +666,10 @@ def simulate_seed(job: SeedJob) -> tuple[dict[str, np.ndarray], str]:
     snapshot_days: list[int] = []
     forks: list[list[float]] = []
     can_fork = job.fork_days > 0 and config.fauna.learning
+    # Needs step 5 (N6): the species' centres and the lakes when the drought begins.
+    drought: list[list[float]] = []
+    watch: tuple[Centres, int] | None = None
+    watch_end = job.drought_day + job.drought_days
 
     def save() -> float:
         data = io.dumps(world.snapshot())
@@ -631,6 +705,16 @@ def simulate_seed(job: SeedJob) -> tuple[dict[str, np.ndarray], str]:
     record(0, save_kib)
     day = 0
     while day < job.days:
+        if job.drought_day and day == job.drought_day:
+            if not job.drought_control:
+                world.apply(Drought(float(job.drought_days)))
+            watch = (species_centres(world), int(world.terrain.lakes.sum()))
+        if watch is not None and day == watch_end:
+            drought += drought_rows(
+                watch[0], species_centres(world), (watch[1], int(world.terrain.lakes.sum())),
+                int(world.terrain.springs.shape[0]), not job.drought_control,
+            )  # fmt: skip
+            watch = None
         started = time.perf_counter()
         outputs, light_row = live_day(world, job.schedule, job.press_every_days)
         probes.observe(outputs, time.perf_counter() - started)
@@ -675,6 +759,10 @@ def simulate_seed(job: SeedJob) -> tuple[dict[str, np.ndarray], str]:
     series |= probes.phylogeny(world)
     series |= chronicle_tables(world)
     series[EXTRA_PREFIX + "fork"] = np.array(forks, dtype=np.float64).reshape(-1, len(FORK_COLUMNS))
+    if job.drought_day:
+        series[EXTRA_PREFIX + "drought_shift"] = np.array(drought, dtype=np.float64).reshape(
+            -1, len(DROUGHT_COLUMNS)
+        )
     return series, world.state_hash()
 
 
@@ -695,6 +783,9 @@ def fastforward(
     fork_length: int = 28,
     schedule: str = "always",
     press_every_days: int = 0,
+    drought_day: int = 0,
+    drought_days: int = 30,
+    drought_control: bool = False,
 ) -> Run:
     if years <= 0:
         raise ValueError(f"years must be positive, got {years}")
@@ -709,6 +800,10 @@ def fastforward(
         raise ValueError(f"unknown schedule {schedule!r}; known: {', '.join(SCHEDULES)}")
     if fork_days < 0 or fork_length < 2:
         raise ValueError("fork days must not be negative, and a fork must last two days")
+    if drought_days < 1:
+        raise ValueError("a drought lasts at least a day")
+    if drought_day and not 0 < drought_day < drought_day + drought_days < days:
+        raise ValueError(f"a drought must begin and end within days 1..{days - 1}")
     config_text = config_path.read_text(encoding="utf-8")
     for assignment in overrides:
         config_text = override_config(config_text, assignment)
@@ -718,6 +813,7 @@ def fastforward(
         SeedJob(
             seed, days, config_text, start, out_dir, save_days, sample_days, snapshot_days,
             power_cut_day, fork_days, fork_length, schedule, press_every_days,
+            drought_day, drought_days, drought_control,
         )
         for seed in seeds
     ]  # fmt: skip
@@ -741,7 +837,13 @@ def fastforward(
         + "".join(f"; {assignment}" for assignment in overrides)
         + (f"; forks every {fork_days} days for {fork_length}" if fork_days else "")
         + (f"; schedule {schedule}" if schedule != "always" else "")
-        + (f"; presses every {press_every_days} days" if press_every_days else ""),
+        + (f"; presses every {press_every_days} days" if press_every_days else "")
+        + (
+            f"; drought {'watched' if drought_control else 'staged'} from day {drought_day} "
+            f"for {drought_days} days"
+            if drought_day
+            else ""
+        ),
         final_state_hashes=hashes,
     )
     run = Run(manifest, config_text, series)
@@ -793,6 +895,15 @@ def main(argv: list[str] | None = None) -> None:
         default=0,
         help="the owner presses the god-power button every N days at the desk (0: never)",
     )
+    parser.add_argument(
+        "--drought-day", type=int, default=0, help="stage a drought from this day (0: none)"
+    )
+    parser.add_argument("--drought-days", type=int, default=30, help="how long it lasts")
+    parser.add_argument(
+        "--drought-control",
+        action="store_true",
+        help="measure the drought's window without staging it (the control)",
+    )
     parser.add_argument("--out", type=Path, required=True, help="output dir, e.g. runs/<id>")
     args = parser.parse_args(argv)
     seeds = list(range(args.seed_base, args.seed_base + args.seeds))
@@ -802,6 +913,8 @@ def main(argv: list[str] | None = None) -> None:
         snapshot_days=args.snapshot_days, jobs=min(args.jobs, len(seeds)),
         overrides=tuple(args.overrides), fork_days=args.fork_days, fork_length=args.fork_length,
         schedule=args.schedule, press_every_days=args.press_every_days,
+        drought_day=args.drought_day, drought_days=args.drought_days,
+        drought_control=args.drought_control,
     )  # fmt: skip
     print(
         f"wrote {args.out} ({len(seeds)} seeds × {args.years} sim-years, "
