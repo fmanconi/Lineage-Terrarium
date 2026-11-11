@@ -257,13 +257,21 @@ describe("territorial warfare", () => {
     expect(skirmish).toHaveBeenCalledTimes(1);
   });
 
-  it("lets an even face-off end with neither backing away", () => {
+  it("ends an even face-off with both backing away, and not starting over soon", () => {
     const a = animal(1, 10, 10);
     const b = animal(2, 11.5, 10);
-    updatePackDynamics([a, b], 0.2);
-    updatePackDynamics([a, b], STARE_S);
-    expect(a.motion.mode).toBe("pause");
-    expect(b.motion.mode).toBe("pause");
+    const skirmish = vi.fn();
+    updatePackDynamics([a, b], 0.2, { skirmish });
+    updatePackDynamics([a, b], STARE_S, { skirmish });
+    expect(a.motion.mode).toBe("stroll");
+    expect(b.motion.mode).toBe("stroll");
+    expect(a.motion.goal.x).toBeLessThan(10);
+    expect(b.motion.goal.x).toBeGreaterThan(11.5);
+    // Back where they were a few seconds later: still no second face-off.
+    a.motion.mode = "pause";
+    b.motion.mode = "pause";
+    updatePackDynamics([a, b], 10, { skirmish });
+    expect(skirmish).toHaveBeenCalledTimes(1);
   });
 
   it("leaves busy animals and those walking to the sim's place alone", () => {
@@ -289,6 +297,10 @@ describe("territorial warfare", () => {
     updatePackDynamics(all, 0.2, { free });
     updatePackDynamics(all, STARE_S, { free });
     expect(rival.motion.mode).toBe("pause");
+    // It could not yield by walking, so the pair is not made to face off again at once.
+    const skirmish = vi.fn();
+    updatePackDynamics(all, 10, { free, skirmish });
+    expect(skirmish).not.toHaveBeenCalled();
   });
 
   it("triggers intra-species alpha duel between large adults near nest", () => {
