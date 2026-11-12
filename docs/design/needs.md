@@ -6,7 +6,8 @@
 > ships **off by default** (`[needs] enabled = false`): with it off every existing save and
 > every M2–M11 result stays as it is (N0, checked by hash). The renderer draws what the sim
 > says (§16): lakes and springs, hunger, thirst and drinking, the sim's groups and fights,
-> the satiated at rest. Not built yet: climate. N4 and N7 are not met (§14, §15).
+> the satiated at rest. The launcher switches them on per game, on for new games (§18). Not
+> built yet: climate. N4 and N7 are not met (§14, §15).
 
 ## 1. Why
 
@@ -526,3 +527,51 @@ than its own (a small climber on a slope, a small body in a forest is hard to ca
 prey at a pool. Then a mountain is a refuge from hunters, a forest from big ones, and a pool a
 hunting ground; each is a niche with a benefit, not only a tax. The `terrain_cost` code stays (off
 by default); the strong instinct should not become a default.
+
+## 18. Switching the needs on (2026-11-12, phase 10)
+
+The owner decided (2026-11-12) that the needs are for **new games**, so the worlds already
+played run on as they are. The switch is in the launcher, per game (ADR 0026, "Switching the
+needs on from the launcher").
+
+**As built.**
+
+- `profile.json` has `needs` (false for every game made before) and `terrain_cost` (false; set
+  in the file only, not offered in the launcher, since alone it makes no niches, §17). Anything
+  but true or false reads as false.
+- A game with `needs` is launched with `config.toml` in its folder, written anew (atomically) at
+  every launch: the mode's config (`fast_life.toml` or `terrarium.toml`, neither has `[needs]`)
+  followed by `default.toml`'s `[needs]` section with `enabled = true`, every other key at
+  `default.toml`'s value; `parse_config` checks it first. With `needs` off the mode's config is
+  passed exactly as before, and a `config.toml` left from a time it was on is removed.
+- **A new island.** The 400-year island (`data/local-400y`) evolved with the needs off: its
+  creatures have no instinct for water. With the needs on, `desktop.bootstrap_fast_world` does not
+  inherit it and builds one with `deploy/bootstrap_400y.py` under the game's `[needs]`: 400 years
+  of land and plants, then 570 days of creatures, as the 400-year island was made, from a seed
+  drawn from the game's name (two games, two islands). If no attempt of the four reaches 25
+  creatures of two species, the best is kept, not the last.
+- The launcher's **Life** panel switches it for the chosen game, says what changes and that it is
+  meant for new games; a game that already has saves warns, plainly, that its animals evolved
+  without thirst and many would die of it. The **New game** form has the box ticked. While a new
+  island is evolved the launcher stays open and says so, closing on the first save. The game
+  window's title ends in "· needs on".
+
+**Measured on the owner's PC (legion).** Building a needs island, 570 days: 212 s, 219 s, 243 s
+and 182 s on four seeds (215, 192, 195 and 147 creatures; 11 to 16 species alive), 30–60 s of it
+land and plants; through the desktop app's own code, alone on the machine, 357 s (174 creatures,
+14 species): the creatures' part runs from 124 s to 299 s by island. Hence "3 to 6 minutes" in
+the launcher. A shorter build was tried and refused: with 120 days the island starts in July, it
+is never green enough for founders, and no creature lands. One build (seed of a test game) left
+15 creatures after its four attempts and saved the last of them; the same seed built again had
+147: the build follows the wall clock, so it differs each time. The best attempt is kept since.
+
+**Live check** (`runs/fase10/live_needs.py`: a game made and launched through the launcher's
+API, its island built by `bootstrap_fast_world`, the embedded server at x360, `/stream` recorded
+for 12 real minutes, 72 sim-hours, island date 12-15 November 2426): every creatures message
+carried `water` and `groups` (1442 of 1442); the land message carried lakes (354 lake cells of
+38400) and 115 springs; 145 creatures drank, 18 groups were seen; 174 creatures at the start, 132
+at the end; deaths 28 starved, 18 killed, 3 drowned, 1 of thirst (none fought). The scene draws
+the lakes inland in all three views. The fall in numbers is the November cold (starvation leads),
+and only one death of thirst in three days says these founders' young have learnt water. The
+earlier run on the 15-creature island: 8 left after 48 sim-hours, 6 starved, none of thirst,
+no group (too few to make one).

@@ -261,7 +261,11 @@ Do not create directories outside this layout without updating this file.
   - `uv run python -m lineage_server.launcher [--browser]` — the desktop app's launcher: the
     games (a folder of `data/`: its world, and in `profile.json` its pace, window and the
     built-in mods that start on, its own `prefs.json` passed to the app as `--prefs`), New,
-    Copy, Delete (to `data/_trash/`, never erased), Continue (the last played) or Launch; the
+    Copy, Delete (to `data/_trash/`, never erased), Continue (the last played) or Launch;
+    a game's `needs` (the Life panel, ticked for a new game; `terrain_cost` in the file only)
+    launches it with `config.toml` in its folder, written anew each time: the mode's config
+    with `default.toml`'s `[needs]` on; a new game with needs evolves an island of its own
+    first (3 to 6 minutes, the launcher waits; `docs/design/needs.md` §18); the
     user mods of `mods/` stay on or off for every game; a pywebview window, or the browser
     without pywebview (the built-in mods it can list are `renderer/src/mods/builtin-manifest.json`,
     kept equal to the mods by `tests/mods/manifest.test.ts`)
