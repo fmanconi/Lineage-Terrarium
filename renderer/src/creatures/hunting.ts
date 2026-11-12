@@ -22,7 +22,7 @@ export const CHASE_FARTHEST = 12;
 export const SPRING_SHARE = 0.5;
 /** The spring lasts this many seconds; the strike comes this share of the way into it. */
 export const LUNGE_S = 0.32;
-const STRIKE_AT = 0.45;
+export const STRIKE_AT = 0.45;
 /** At the strike the head is thrust this many body spacings further than the body goes. */
 export const LUNGE_STRETCH = 0.9;
 /** At the strike the head is this share of its own radius into the prey's body. */
