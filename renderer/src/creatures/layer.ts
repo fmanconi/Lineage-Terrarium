@@ -348,6 +348,8 @@ interface Creature {
   bitePhase: number;
   /** How hungry and thirsty it is (needs step 6, `needs.ts`): thin, panting, low, slow. */
   strain: Strain;
+  /** The sim's group it is in (needs step 6): 0 for none. */
+  group: number;
   /** Drinking (needs step 6): which way the water lies from where it stands. */
   drinkFacing?: number;
   /** Every sprite of the body with its colour and opacity out of water. */
@@ -525,7 +527,12 @@ export class CreatureLayer {
     skirmish: (x, y) => {
       this.skirmish(x, y);
     },
+    // The sim's groups, when the stream has them (needs step 6).
+    simGroups: () => this.simGroups,
+    homes: new Map(),
   };
+  /** Whether the stream says which group each animal is in (needs step 6, `setGroup`). */
+  simGroups = false;
   /** How overcast the sky is (0–1, R4's): no animal basks under cloud. */
   private overcast = 0;
   /** Creatures that died, going where they fell. */
@@ -543,8 +550,8 @@ export class CreatureLayer {
    * frame were much of what the collector had to clear).
    */
   private living: Creature | null = null;
-  /** What an animal is posed from now (`posedAsBefore`): its joints (at most 16) and seven more. */
-  private readonly posedNow = new Float64Array(16 * 2 + 7);
+  /** What an animal is posed from now (`posedAsBefore`): its joints (at most 16) and nine more. */
+  private readonly posedNow = new Float64Array(16 * 2 + 9);
   private readonly walker: Walker = { head: { x: 0, y: 0 }, heading: 0, pace: 0, length: 0 };
   private readonly livingGround = (x: number, y: number): boolean =>
     this.passable(x, y, this.living?.plan.swims ?? false);
@@ -670,8 +677,12 @@ export class CreatureLayer {
     // Asleep it sleeps on, lying as it lay (R5).
     carrySleep(creature.sleep, old.sleep);
     creature.drench = old.drench;
-    // A face-off under way goes on (the packs, `creatures/pack.ts`).
+    // A face-off under way goes on (the packs, `creatures/pack.ts`); its needs and group
+    // are as they were (needs step 6), and a drinker keeps facing the water.
     creature.pack = old.pack;
+    creature.strain = old.strain;
+    creature.group = old.group;
+    if (old.drinkFacing !== undefined) creature.drinkFacing = old.drinkFacing;
     if (old.sleep.share > 0 && old.joints.length === creature.joints.length) {
       creature.joints.forEach((joint, i) => {
         joint.x = old.joints[i]?.x ?? joint.x;
@@ -852,6 +863,12 @@ export class CreatureLayer {
   }
 
   /** How hungry and thirsty slot `index`'s animal is (needs step 6, `needs.ts`). */
+  /** Slot `index`'s animal is in the sim's group `group` (needs step 6; 0 for none). */
+  setGroup(index: number, group: number): void {
+    const creature = this.creatures[index];
+    if (creature !== undefined) creature.group = group;
+  }
+
   setStrain(index: number, strain: Strain, staged = false): void {
     const creature = this.creatures[index];
     if (creature === undefined || (creature.staged === true && !staged)) return;
@@ -2123,6 +2140,7 @@ export class CreatureLayer {
       food: "none",
       bitePhase: 0,
       strain: NO_STRAIN,
+      group: 0,
       pen: seed.pen,
       container,
       marker,

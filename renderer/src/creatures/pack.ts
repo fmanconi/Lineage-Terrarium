@@ -11,6 +11,16 @@
  * has it (`motion.ts`), never past its leash; where it is stays the sim's. Pure: no clock,
  * no random draws; the caller says which places a body can stand on and which animals are
  * free to be steered, and draws the nests and the sparks.
+ *
+ * The sim's groups (needs step 6, ADR 0026): when the stream says which group each animal
+ * is in (`groups`, with the needs on), nothing is made up. The packs are the sim's groups,
+ * found by it once a day; an animal in none goes alone. A group goes as one: its members
+ * look and lean their strolls the way the group faces (more strongly than a made-up pack),
+ * keep a formation round the group's own middle (each its own room, none further out than
+ * the group's size calls for), and a group of `NEST_MEMBERS` or more that has stayed in one
+ * place `HOME_SETTLE_S` keeps a nest at its middle (a settled group: one on the move has
+ * none). No face-off is made up either: the sim's fights are drawn from its events
+ * (`fight.ts`). Without groups on the stream, the packs are made up as before.
  */
 import type { Point } from "./chain";
 import { leash, type Mode, type Motion } from "./motion";
@@ -54,6 +64,17 @@ const LEASH_KEEP = 0.95;
 const SHORTEST_STROLL = 0.05;
 /** A step away or back shorter than this share of its length is not taken (hemmed in by its leash). */
 const LEAST_STEP_SHARE = 0.15;
+/**
+ * The sim's groups: how much the group's heading weighs in a stroll (against its own way,
+ * 1) and how far a paused member turns to it a pass; each member's room in the formation
+ * (body lengths), the formation reaching out √members of them from the group's middle.
+ */
+const W_ALIGN_GROUP = 2.5;
+const ALIGN_TURN_GROUP = Math.PI / 2;
+const FORMATION_ROOM = 1.2;
+/** A group whose middle stays within this (cells) this long (seconds) is settled: its nest. */
+export const HOME_DRIFT_CELLS = 2;
+export const HOME_SETTLE_S = 20;
 
 /** What the pack keeps of each animal between passes. */
 export interface PackState {
@@ -83,6 +104,15 @@ export interface PackMember {
   motion: Motion | null;
   plan: { length: number };
   pack: PackState;
+  /** The sim's group it is in (needs step 6): 0 for none; absent where the stream has none. */
+  group?: number;
+}
+
+/** Where a sim group has stayed and for how long (seconds): its nest once settled. */
+export interface Home {
+  x: number;
+  y: number;
+  settled: number;
 }
 
 /** A colony's nest: at the middle of where the sim has its members. */
@@ -100,6 +130,48 @@ export interface PackHooks<M extends PackMember> {
   free?: (member: M, x: number, y: number) => boolean;
   /** Two rivals faced off, their heads either side of (x, y): sparks there. */
   skirmish?: (x: number, y: number) => void;
+  /**
+   * The stream carries the sim's groups (needs step 6): the packs are those, and no
+   * face-off is made up. `homes` keeps where each group has stayed, between passes.
+   */
+  simGroups?: () => boolean;
+  homes?: Map<number, Home>;
+}
+
+/** The sim's groups among animals of one species; one in no group goes alone. */
+export function simPacks<M extends PackMember>(species: readonly M[]): M[][] {
+  const byGroup = new Map<number, M[]>();
+  const packs: M[][] = [];
+  for (const member of species) {
+    const group = member.group ?? 0;
+    if (group <= 0) {
+      packs.push([member]);
+      continue;
+    }
+    const pack = byGroup.get(group);
+    if (pack === undefined) {
+      const fresh = [member];
+      byGroup.set(group, fresh);
+      packs.push(fresh);
+    } else pack.push(member);
+  }
+  return packs;
+}
+
+/** How far out from its group's middle a member keeps, in a group of `members` (cells). */
+export function formation(member: PackMember, members: number): number {
+  return FORMATION_ROOM * member.plan.length * Math.sqrt(Math.max(members, 1));
+}
+
+/** The middle of where the sim has `members` (their anchors). */
+function middleOf(members: readonly PackMember[]): Point {
+  let x = 0;
+  let y = 0;
+  for (const member of members) {
+    x += member.motion?.anchor.x ?? 0;
+    y += member.motion?.anchor.y ?? 0;
+  }
+  return { x: x / Math.max(members.length, 1), y: y / Math.max(members.length, 1) };
 }
 
 export function newPackState(): PackState {
@@ -253,25 +325,41 @@ export function updatePackDynamics<M extends PackMember>(
     member.pack.rest -= dtS;
   }
 
-  // Packs and their nests.
+  // Packs and their nests: the sim's groups when the stream has them (needs step 6).
+  const sim = hooks.simGroups?.() === true;
+  const homes = hooks.homes;
+  const seen = new Set<number>();
   const packOf = new Map<M, M[]>();
   const nestOf = new Map<M, Nest>();
+  const middles = new Map<M[], Point>();
   const nests: Nest[] = [];
   const bySpecies = groupBySpecies(living);
   for (const [species, group] of bySpecies) {
-    for (const pack of findPacks(group)) {
+    for (const pack of sim ? simPacks(group) : findPacks(group)) {
       for (const member of pack) packOf.set(member, pack);
+      const middle = middleOf(pack);
+      middles.set(pack, middle);
       if (pack.length < NEST_MEMBERS) continue;
-      let x = 0;
-      let y = 0;
-      for (const member of pack) {
-        x += member.motion?.anchor.x ?? 0;
-        y += member.motion?.anchor.y ?? 0;
+      if (sim) {
+        // A nest only where the group has settled.
+        const id = pack[0]?.group ?? 0;
+        if (homes === undefined || id <= 0) continue;
+        seen.add(id);
+        const home = homes.get(id);
+        if (home === undefined || apart(home, middle) > HOME_DRIFT_CELLS) {
+          homes.set(id, { x: middle.x, y: middle.y, settled: 0 });
+          continue;
+        }
+        home.settled += dtS;
+        if (home.settled < HOME_SETTLE_S) continue;
       }
-      const nest = { species, x: x / pack.length, y: y / pack.length, members: pack.length };
+      const nest = { species, x: middle.x, y: middle.y, members: pack.length };
       nests.push(nest);
       for (const member of pack) nestOf.set(member, nest);
     }
+  }
+  if (sim && homes !== undefined) {
+    for (const id of [...homes.keys()]) if (!seen.has(id)) homes.delete(id);
   }
 
   // Face-offs: two animals of two species near each other, both free and rested, neither
@@ -279,7 +367,8 @@ export function updatePackDynamics<M extends PackMember>(
   const ready = (member: M): boolean =>
     member.pack.rest <= 0 && member.motion?.mode !== "travel" && idle(member);
   const facing = new Set<M>();
-  for (let i = 0; i < living.length; i++) {
+  // With the sim's groups no face-off is made up: its fights come as events.
+  for (let i = 0; i < (sim ? 0 : living.length); i++) {
     const a = living[i] as M;
     const ah = headOf(a) as Point;
     if (facing.has(a) || !ready(a)) continue;
@@ -391,10 +480,26 @@ export function updatePackDynamics<M extends PackMember>(
           }
         }
       }
-      const near = mates.filter((mate) => apart(head, headOf(mate) as Point) < PACK_CELLS);
+      // A sim group keeps its formation: one out beyond it walks back in.
+      const middle = middles.get(pack);
+      if (sim && middle !== undefined && mates.length > 0) {
+        const reach = formation(member, pack.length);
+        const far = apart(head, middle);
+        if (far > reach) {
+          goal.x = head.x + ((middle.x - head.x) * (far - 0.7 * reach)) / far;
+          goal.y = head.y + ((middle.y - head.y) * (far - 0.7 * reach)) / far;
+          if (strollTo(member, motion, goal, free)) {
+            state.mode = motion.mode;
+            continue;
+          }
+        }
+      }
+      const near = sim
+        ? mates
+        : mates.filter((mate) => apart(head, headOf(mate) as Point) < PACK_CELLS);
       const heading = meanHeading(near);
       if (!Number.isNaN(heading)) {
-        motion.facing = turnToward(motion.facing, heading, ALIGN_TURN);
+        motion.facing = turnToward(motion.facing, heading, sim ? ALIGN_TURN_GROUP : ALIGN_TURN);
       }
       continue;
     }
@@ -405,12 +510,15 @@ export function updatePackDynamics<M extends PackMember>(
     if (length < SHORTEST_STROLL) continue;
     let x = (motion.goal.x - head.x) / length;
     let y = (motion.goal.y - head.y) / length;
-    // Alignment: the way its mates near face.
-    const near = mates.filter((mate) => apart(head, headOf(mate) as Point) < PACK_CELLS);
+    // Alignment: the way its mates near face (a sim group's: all its members, more strongly).
+    const near = sim
+      ? mates
+      : mates.filter((mate) => apart(head, headOf(mate) as Point) < PACK_CELLS);
     const heading = meanHeading(near);
     if (!Number.isNaN(heading)) {
-      x += W_ALIGN * Math.cos(heading);
-      y += W_ALIGN * Math.sin(heading);
+      const weight = sim ? W_ALIGN_GROUP : W_ALIGN;
+      x += weight * Math.cos(heading);
+      y += weight * Math.sin(heading);
     }
     // Separation: away from mates too close.
     for (const mate of mates) {
@@ -420,23 +528,33 @@ export function updatePackDynamics<M extends PackMember>(
       x += (W_SEPARATE * (head.x - there.x)) / far;
       y += (W_SEPARATE * (head.y - there.y)) / far;
     }
-    // Cohesion: strayed from its mates in sight, back toward their middle.
-    let mx = 0;
-    let my = 0;
-    let seen = 0;
-    for (const mate of bySpecies.get(member.species) ?? []) {
-      const there = headOf(mate) as Point;
-      if (mate === member || apart(head, there) >= SIGHT_CELLS) continue;
-      mx += there.x;
-      my += there.y;
-      seen++;
-    }
-    if (seen > 0) {
-      const middle = { x: mx / seen, y: my / seen };
-      const far = apart(head, middle);
-      if (far > STRAY_CELLS) {
-        x += (W_COHERE * (middle.x - head.x)) / far;
-        y += (W_COHERE * (middle.y - head.y)) / far;
+    // Cohesion: strayed from its mates in sight, back toward their middle; in a sim group,
+    // out of its formation, back toward the group's own middle.
+    const groupMiddle = sim && mates.length > 0 ? middles.get(pack) : undefined;
+    if (groupMiddle !== undefined) {
+      const far = apart(head, groupMiddle);
+      if (far > formation(member, pack.length)) {
+        x += (W_COHERE * (groupMiddle.x - head.x)) / far;
+        y += (W_COHERE * (groupMiddle.y - head.y)) / far;
+      }
+    } else if (!sim) {
+      let mx = 0;
+      let my = 0;
+      let inSight = 0;
+      for (const mate of bySpecies.get(member.species) ?? []) {
+        const there = headOf(mate) as Point;
+        if (mate === member || apart(head, there) >= SIGHT_CELLS) continue;
+        mx += there.x;
+        my += there.y;
+        inSight++;
+      }
+      if (inSight > 0) {
+        const middle = { x: mx / inSight, y: my / inSight };
+        const far = apart(head, middle);
+        if (far > STRAY_CELLS) {
+          x += (W_COHERE * (middle.x - head.x)) / far;
+          y += (W_COHERE * (middle.y - head.y)) / far;
+        }
       }
     }
     // The nest: mothers and the young keep near it, the other adults go round its rim.

@@ -145,6 +145,8 @@ export class Roster {
   readonly fleeing = new Set<number>();
   /** Each one's group as the sim found it (needs step 5); 0 or absent for none. */
   readonly groups = new Map<number, number>();
+  /** Whether the last message said which group each is in (needs on). */
+  hasGroups = false;
 
   /** What slot `id` is doing with its mouth: eating what the sim says, else drinking. */
   foodOf(id: number): "none" | "plants" | "meat" | "water" {
@@ -186,6 +188,7 @@ export class Roster {
     this.energy.clear();
     this.water.clear();
     this.groups.clear();
+    this.hasGroups = message.groups !== undefined;
     this.drinking.clear();
     for (const id of message.drinking ?? []) this.drinking.add(id);
     this.fleeing.clear();
@@ -879,6 +882,8 @@ export class Herd {
     const roster = this.roster;
     layer.setFood(slot, roster.foodOf(id));
     layer.setStrain(slot, strainOf(roster.energy.get(id), roster.water.get(id)));
+    layer.setGroup(slot, roster.groups.get(id) ?? 0);
+    layer.simGroups = roster.hasGroups;
     const where = roster.where.get(id);
     if (where !== undefined) layer.anchor(slot, where.x, where.y);
     layer.setTorpid(slot, roster.torpid.has(id));
