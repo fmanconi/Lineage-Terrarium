@@ -1064,6 +1064,16 @@ fight_importance = 2
 fight_notable_importance = 3
 fight_notable_members = 6
 fight_gap_days = 7.0
+# --- Hardship told (step 6) ---
+# The chronicle tells, once a day, a species that lost hardship_min_deaths or more of its
+# members to thirst, or to hunger, since the day before: at hardship_importance, at
+# hardship_notable_importance when that is hardship_notable_share or more of its members;
+# once per species and cause per hardship_gap_days.
+hardship_min_deaths = 3
+hardship_importance = 2
+hardship_notable_importance = 3
+hardship_notable_share = 0.2
+hardship_gap_days = 7.0
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

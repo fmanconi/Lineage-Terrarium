@@ -176,6 +176,8 @@ class Fauna:
         self._travelling: Flags = np.zeros(0, dtype=np.bool_)
         self._travel_heading = np.zeros(0, dtype=np.float32)
         self._wounded: Flags = np.zeros(0, dtype=np.bool_)
+        # Not saved: who drank in the last tick (the renderer draws it, step 6).
+        self._drinking: Flags = np.zeros(0, dtype=np.bool_)
         # What newborns of this tick's broods take from their mother (memory, its age,
         # species, group), set by _breed with the needs on.
         self._inherit: tuple[NDArray[np.float32], Values, NDArray[np.int64],
@@ -320,6 +322,21 @@ class Fauna:
         if self._travelling.size != self.count:
             return np.zeros(self.count, dtype=np.bool_)
         return self._travelling
+
+    @property
+    def drinking(self) -> Flags:
+        """Creatures that drank in the last tick: at fresh water and not already full
+        (needs; none with them off). Not saved: the renderer draws it."""
+        if self._drinking.size != self.count:
+            return np.zeros(self.count, dtype=np.bool_)
+        return self._drinking
+
+    @property
+    def fleeing(self) -> Flags:
+        """Creatures fleeing a lost fight (needs step 5; none with the needs off)."""
+        if self._flee_h.size != self.count:
+            return np.zeros(self.count, dtype=np.bool_)
+        return self._flee_h > 0
 
     @property
     def groups(self) -> NDArray[np.int64]:
@@ -696,6 +713,7 @@ class Fauna:
         self._travelling = np.zeros(n, dtype=np.bool_)
         self._travel_heading = np.full(n, np.nan, dtype=np.float32)
         self._wounded = np.zeros(n, dtype=np.bool_)
+        self._drinking = np.zeros(n, dtype=np.bool_)
 
     # -- a tick, step by step --
 
@@ -1093,6 +1111,8 @@ class Fauna:
             share = np.minimum(1.0, np.float32(needs.drinkers_per_source) / crowd[which])
             rate[at] = rate[at] * share.astype(np.float32)
         drunk = rate * capacity
+        # Drinking, as it is drawn: at water and not already full (step 6).
+        self._drinking = drinking & (self._water < capacity)
         self._water = np.minimum(self._water - lost + drunk, capacity).astype(np.float32)
 
     def _water_from_food(self) -> None:
@@ -1639,6 +1659,8 @@ class Fauna:
                 self._travel_heading = self._travel_heading[keep]
             if self._wounded.size == keep.size:
                 self._wounded = self._wounded[keep]
+            if self._drinking.size == keep.size:
+                self._drinking = self._drinking[keep]
         self._positions, self._energy = self._positions[keep], self._energy[keep]
         self._age_h, self._idle_h = self._age_h[keep], self._idle_h[keep]
         self._heading = self._heading[keep]
@@ -1728,6 +1750,8 @@ class Fauna:
                 self._travel_heading = np.concatenate([self._travel_heading, heading])
             if self._wounded.size == old:
                 self._wounded = np.concatenate([self._wounded, no])
+            if self._drinking.size == old:
+                self._drinking = np.concatenate([self._drinking, no])
         # Newcomers have learned nothing of their own (newborns may carry a share of their
         # mother's plant preferences), and expect to burn their resting metabolism.
         nothing = np.zeros((count, brain.LEARNED_COUNT), dtype=np.float32)

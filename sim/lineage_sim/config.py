@@ -784,6 +784,12 @@ class NeedsConfig:
     fight_notable_importance: int = 3
     fight_notable_members: int = 6
     fight_gap_days: float = 7.0
+    # Hardship told by the chronicle (step 6).
+    hardship_min_deaths: int = 3
+    hardship_importance: int = 2
+    hardship_notable_importance: int = 3
+    hardship_notable_share: float = 0.2
+    hardship_gap_days: float = 7.0
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -820,8 +826,12 @@ class NeedsConfig:
         check(self.pack_most >= 0, "pack_most must not be negative")
         check(self.drinkers_per_source > 0, "drinkers_per_source must be positive")
         check(self.fight_cooldown_days > 0, "fight_cooldown_days must be positive")
-        for name in ("fight_importance", "fight_notable_importance"):
+        for name in ("fight_importance", "fight_notable_importance", "hardship_importance",
+                     "hardship_notable_importance"):  # fmt: skip
             check(1 <= getattr(self, name) <= 5, f"{name} must be in 1..5")
+        check(self.hardship_min_deaths >= 1, "hardship_min_deaths must be at least 1")
+        check(0 < self.hardship_notable_share <= 1, "hardship_notable_share must be in (0, 1]")
+        check(self.hardship_gap_days >= 0, "hardship_gap_days must not be negative")
         check(self.fight_notable_members >= 2, "fight_notable_members must be at least 2")
         check(self.lake_min_depth > 0, "lake_min_depth must be positive")
         check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
