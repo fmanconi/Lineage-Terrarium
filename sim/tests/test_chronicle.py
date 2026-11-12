@@ -509,6 +509,8 @@ def test_every_template_renders() -> None:
         # Fights (needs step 5).
         "winner": "Gamiti", "loser": "Bodaru", "won": 4, "lost": 2, "fallen": 1,
         "place": "the water",
+        # Hardship (needs step 6).
+        "deaths": 5,
     }  # fmt: skip
     for name, variants in TEMPLATES.items():
         for text in variants:

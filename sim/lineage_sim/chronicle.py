@@ -42,6 +42,7 @@ from lineage_sim.config import ChronicleConfig, NeedsConfig
 from lineage_sim.events import (
     ChronicleEntry,
     CraterFormed,
+    CreaturesDied,
     CreaturesFought,
     EarthquakeStruck,
     FireEnded,
@@ -102,9 +103,12 @@ class Kind(Enum):
     DAWN = "dawn"
     SEASON = "season"
     FIGHT = "fight"  # needs step 5: two species fought over water or food
+    HARDSHIP = "hardship"  # needs step 6: a species dying of thirst or hunger
 
 
 KINDS = tuple(Kind)
+# The causes of death the chronicle tells as hardship (needs step 6), in their columns.
+HARDSHIPS = ("thirst", "starved")
 
 
 class Record(Enum):
@@ -221,6 +225,14 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
         "At {place}, {won} {winner} fought off {lost} {loser}.",
     ),
     "fight_fallen": ("The {winner} fought the {loser} at {place}; {fallen} of the {loser} fell.",),
+    "hardship_thirst": (
+        "The {name} are dying of thirst: {deaths} of them in a day.",
+        "Thirst took {deaths} of the {name} in a day.",
+    ),
+    "hardship_starved": (
+        "The {name} are starving: {deaths} of them died of hunger in a day.",
+        "Hunger took {deaths} of the {name} in a day.",
+    ),
     "power_meteor": ("A meteor fell from the sky at the god's call.",),
     "power_rain": ("The heavens opened at the god's call: rain fell over the island.",),
     "power_seed": ("At the god's call, seeds rained on the island from distant lands.",),
@@ -417,6 +429,9 @@ class Chronicle:
         self._species: list[int] = []
         self._x: list[float] = []
         self._y: list[float] = []
+        # Deaths of each species (row k - 1) by thirst and by hunger since the last daily
+        # tick (needs step 6; kept and saved only with the needs on).
+        self._hardship = np.zeros((0, len(HARDSHIPS)), dtype=np.int32)
 
     @property
     def name(self) -> str:
@@ -492,6 +507,7 @@ class Chronicle:
         out += self._state_firsts(ctx, records, labels)
         out += self._records(ctx, records, members)
         out += self._swings(ctx, records, members)
+        out += self._hardships(ctx, records, members)
         out += self._migrations(ctx, records, labels)
         out += self._anniversaries(ctx, records)
         absent_h = self._sun.absent_hours
@@ -521,7 +537,7 @@ class Chronicle:
         return out
 
     def get_state(self) -> Tree:
-        return {
+        tree: Tree = {
             "primed": self._primed,
             "birth": self._birth.isoformat(),
             "years_told": self._years_told,
@@ -552,6 +568,9 @@ class Chronicle:
             "entry_x": np.array(self._x, dtype=np.float32),
             "entry_y": np.array(self._y, dtype=np.float32),
         }
+        if self._needs is not None:  # step 6: written only with the needs on (N0)
+            tree["hardship"] = self._hardship.copy()
+        return tree
 
     def set_state(self, tree: Tree) -> None:
         self._primed = bool(tree["primed"])
@@ -598,6 +617,12 @@ class Chronicle:
         columns = (self._kind, self._importance, self._text, self._species, self._x, self._y)
         if any(len(c) != len(self._t_ms) for c in columns):
             raise StateError("chronicle entry columns differ in length")
+        hardship = tree.get("hardship") if self._needs is not None else None
+        self._hardship = (
+            np.zeros((0, len(HARDSHIPS)), dtype=np.int32)
+            if hardship is None
+            else np.array(hardship, dtype=np.int32).reshape(-1, len(HARDSHIPS))
+        )
 
     # -- writing --
 
@@ -729,7 +754,52 @@ class Chronicle:
             return self._season(event.season, ctx)
         if isinstance(event, CreaturesFought):
             return self._fight(event, ctx)
+        if isinstance(event, CreaturesDied):
+            self._count_hardship(event)
         return []
+
+    def _count_hardship(self, event: CreaturesDied) -> None:
+        """Deaths by thirst and hunger, by species (needs step 6), for the daily tick."""
+        if self._needs is None:
+            return
+        causes = [HARDSHIPS.index(c) if c in HARDSHIPS else -1 for c in event.causes]
+        if all(cause < 0 for cause in causes):
+            return
+        species = self._census.species_of(np.array(event.ids, dtype=np.int64)).tolist()
+        for kind, cause in zip(species, causes, strict=True):
+            if cause < 0 or kind <= 0:
+                continue
+            if kind > self._hardship.shape[0]:
+                grown = np.zeros((kind, len(HARDSHIPS)), dtype=np.int32)
+                grown[: self._hardship.shape[0]] = self._hardship
+                self._hardship = grown
+            self._hardship[kind - 1, cause] += 1
+
+    def _hardships(
+        self, ctx: Context, records: list[SpeciesRecord], members: NDArray[np.int32]
+    ) -> list[OutputEvent]:
+        """A species that lost many to thirst or hunger since yesterday (needs step 6)."""
+        needs = self._needs
+        if needs is None or self._hardship.size == 0:
+            return []
+        out: list[OutputEvent] = []
+        rows, causes = np.nonzero(self._hardship >= needs.hardship_min_deaths)
+        for row, cause in zip(rows.tolist(), causes.tolist(), strict=True):
+            if row >= len(records):
+                continue
+            deaths = int(self._hardship[row, cause])
+            alive = int(members[row + 1]) if row + 1 < members.size else 0
+            share = deaths / max(deaths + alive, 1)
+            notable = share >= needs.hardship_notable_share
+            importance = needs.hardship_notable_importance if notable else needs.hardship_importance
+            name = HARDSHIPS[cause]
+            out += self._write(
+                ctx, Kind.HARDSHIP, importance, f"hardship_{name}",
+                {"name": records[row].name, "deaths": deaths}, species=row + 1, tag=name,
+                gap_days=needs.hardship_gap_days,
+            )  # fmt: skip
+        self._hardship[:] = 0
+        return out
 
     def _fight(self, event: CreaturesFought, ctx: Context) -> list[OutputEvent]:
         """A fight between two species (needs step 5): notable when many fought or one fell;
