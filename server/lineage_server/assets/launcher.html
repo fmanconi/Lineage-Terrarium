@@ -107,6 +107,18 @@
         grid-template-rows: auto 1fr;
         min-height: 0;
       }
+      .warn {
+        grid-column: 1 / -1;
+        color: var(--ember);
+        font-size: 12px;
+      }
+      .warn:empty {
+        display: none;
+      }
+      .needs-check {
+        flex-basis: 100%;
+        font-size: 13px;
+      }
       .list {
         display: grid;
         align-content: start;
@@ -398,25 +410,35 @@
     </header>
 
     <main>
-      <section
-        class="panel column"
-        style="grid-template-rows: auto auto auto 1fr"
-        aria-labelledby="worlds-title"
-      >
-        <h2 id="worlds-title">Games</h2>
-        <div class="actions">
-          <button class="small" type="button" id="new-game">+ New game</button>
-          <button class="small" type="button" id="copy-game" disabled>Copy</button>
-          <button class="small danger" type="button" id="delete-game" disabled>Delete</button>
-        </div>
-        <form id="new-form" class="newgame" hidden>
-          <input id="new-name" maxlength="64" autocomplete="off" placeholder="name: letters, digits, - _ ." />
-          <button class="small" type="submit" id="new-ok">Create</button>
-          <button class="small" type="button" id="new-cancel">Cancel</button>
-          <p class="hint" id="new-hint">A new game starts on the 400-year-old island.</p>
-        </form>
-        <div class="list" id="worlds"><p class="empty">Looking for games…</p></div>
-      </section>
+      <div class="column" style="grid-template-rows: 1fr auto">
+        <section
+          class="panel column"
+          style="grid-template-rows: auto auto auto 1fr"
+          aria-labelledby="worlds-title"
+        >
+          <h2 id="worlds-title">Games</h2>
+          <div class="actions">
+            <button class="small" type="button" id="new-game">+ New game</button>
+            <button class="small" type="button" id="copy-game" disabled>Copy</button>
+            <button class="small danger" type="button" id="delete-game" disabled>Delete</button>
+          </div>
+          <form id="new-form" class="newgame" hidden>
+            <input id="new-name" maxlength="64" autocomplete="off" placeholder="name: letters, digits, - _ ." />
+            <button class="small" type="submit" id="new-ok">Create</button>
+            <button class="small" type="button" id="new-cancel">Cancel</button>
+            <label class="check needs-check">
+              <input type="checkbox" id="new-needs" checked />
+              Needs: hunger and thirst, groups, fights
+            </label>
+            <p class="hint" id="new-hint"></p>
+          </form>
+          <div class="list" id="worlds"><p class="empty">Looking for games…</p></div>
+        </section>
+        <section class="panel" aria-labelledby="life-title">
+          <h2 id="life-title">Life</h2>
+          <div id="life"><p class="empty">Pick a game.</p></div>
+        </section>
+      </div>
       <div class="column">
         <section class="panel" aria-labelledby="mode-title">
           <h2 id="mode-title">Time</h2>
@@ -450,6 +472,17 @@
         fast: "Faster than life, its own days",
         realtime: "x1, under the real sun",
       };
+      // The needs (docs/design/needs.md §18): what they change, how long a new island takes.
+      const NEEDS_NAME = "Needs: hunger and thirst, groups, fights";
+      const NEEDS_WHAT =
+        "Creatures must drink at lakes and springs, rest when they are fed, keep together " +
+        "in groups and fight rivals over water and food. Some die of thirst. Meant for new games.";
+      const NEEDS_FIRST_TIME =
+        "The first launch takes about 4 minutes: the island is evolved with hunger and thirst.";
+      const NEEDS_OLD_WORLD =
+        "This island's animals evolved without thirst. Switched on here, they would not know " +
+        "how to look for water: many die of thirst before their young learn it. Better in a new game.";
+      const NEW_HINT_PLAIN = "A new game starts on the 400-year-old island.";
       const STORE_KEY = "lineage_launcher_v2";
       const saved = (() => {
         try {
@@ -514,8 +547,8 @@
         const date = new Date(iso);
         return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
       }
-      function islandDate(iso) {
-        if (!iso) return "new: starts on the 400-year island";
+      function islandDate(iso, needs) {
+        if (!iso) return needs ? "new: an island evolved with needs" : "new: starts on the 400-year island";
         return `island date ${new Date(iso).toISOString().slice(0, 10)}`;
       }
       const current = () => worlds.find((w) => w.name === state.selected) ?? null;
@@ -528,6 +561,8 @@
             speed: p.speed ?? 90,
             dayMinutes: p.day_minutes ?? 60,
             fullscreen: p.fullscreen === true,
+            needs: p.needs === true,
+            needsAtStart: p.needs === true,
             // Only the switches set here travel with the profile; the rest stay as the game has them.
             pending: { ...p.mods },
           };
@@ -552,6 +587,7 @@
               simulated ? w.dayMinutes : null,
               w.fullscreen,
               w.pending,
+              w.needs,
             ),
           )
           .then((result) => {
@@ -587,6 +623,7 @@
           const creatures =
             world.creatures === null ? "new" : `${world.creatures.toLocaleString()} 🐾`;
           const ended = world.ended_worlds ? ` · ${world.ended_worlds} ended` : "";
+          const needs = world.profile.needs ? " · needs" : "";
           const played = world.profile.last_played ? `played ${when(world.profile.last_played)}` : "not played yet";
           const row = el(
             "button",
@@ -595,7 +632,7 @@
             el("span", { class: "badge", textContent: creatures }),
             el("span", {
               class: "meta",
-              textContent: `${islandDate(world.island_time)} · ${played}${ended}`,
+              textContent: `${islandDate(world.island_time, world.profile.needs)} · ${played}${ended}${needs}`,
             }),
           );
           row.addEventListener("click", () => {
@@ -754,11 +791,42 @@
         }
       }
 
+      // The needs' switch for the chosen game. A world that already has saves warns: its
+      // animals evolved without thirst and have no instinct to find water.
+      function renderLife() {
+        const box = $("life");
+        box.replaceChildren();
+        const world = current();
+        $("life-title").textContent = world ? `Life · ${world.name}` : "Life";
+        if (!world) {
+          box.append(el("p", { class: "empty", textContent: "Pick a game." }));
+          return;
+        }
+        const w = workOf(world);
+        const lived = world.saves > 0;
+        const note = lived ? NEEDS_WHAT : `${NEEDS_WHAT} ${w.needs ? NEEDS_FIRST_TIME : ""}`.trim();
+        const row = toggleRow(NEEDS_NAME, "", note, w.needs, (target) => {
+          w.needs = target.getAttribute("aria-pressed") !== "true";
+          world.profile.needs = w.needs;
+          keep();
+          renderLife();
+          renderWorlds();
+          status(`Needs ${w.needs ? "on" : "off"} for ${world.name}.`);
+        });
+        row.id = "needs-toggle";
+        // A world that lived without needs warns while the switch is off and once it is
+        // switched on here; one that has had them on from the launcher's start does not.
+        const warn = lived && (!w.needs || !w.needsAtStart) ? NEEDS_OLD_WORLD : "";
+        row.append(el("span", { class: "warn", id: "needs-warn", textContent: warn }));
+        box.append(row);
+      }
+
       function renderAll() {
         renderWorlds();
         const world = current();
         $("fullscreen").checked = world ? workOf(world).fullscreen : false;
         renderModes();
+        renderLife();
         renderMods();
         updateButtons();
       }
@@ -779,13 +847,20 @@
       $("new-game").addEventListener("click", () => {
         $("new-form").hidden = false;
         $("new-name").value = "";
+        $("new-needs").checked = true;
+        newHint();
         $("new-name").focus();
       });
+      function newHint() {
+        $("new-hint").textContent = $("new-needs").checked ? NEEDS_FIRST_TIME : NEW_HINT_PLAIN;
+      }
+      $("new-needs").addEventListener("change", newHint);
       $("new-cancel").addEventListener("click", () => ($("new-form").hidden = true));
       $("new-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const name = $("new-name").value.trim();
-        const result = await call("new_game", name, "fast", null, null, false, {});
+        const needs = $("new-needs").checked;
+        const result = await call("new_game", name, "fast", null, null, false, {}, needs);
         if (!result.ok) return status(result.error, true);
         $("new-form").hidden = true;
         state.selected = name;
@@ -842,7 +917,14 @@
           const result = await call("launch", name);
           if (!result.ok) throw new Error(result.error);
           remember();
-          status(`${name} is waking up. This window closes on its own.`);
+          if (result.building) {
+            status(
+              `${name}: evolving its island with hunger and thirst, about 4 minutes. ` +
+                "This window closes when the game opens.",
+            );
+          } else {
+            status(`${name} is waking up. This window closes on its own.`);
+          }
         } catch (error) {
           status(String(error.message ?? error), true);
           updateButtons();
