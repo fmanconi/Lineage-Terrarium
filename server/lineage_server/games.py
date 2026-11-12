@@ -4,7 +4,9 @@ A *game* is one folder of ``data/`` (its saves, ``saves/``, are the world; the f
 is the game's name) with two small files beside them, both optional:
 
 * ``profile.json``: how it is played (live or simulated, the speed and the length of a day,
-  full screen) and which of the scene's built-in mods are on, with when it was last played;
+  full screen), whether its creatures have needs (``needs``: hunger and thirst, groups,
+  fights; ``terrain_cost``, the cost of the ground, set in the file only), which of the
+  scene's built-in mods are on, with when it was last played;
 * ``prefs.json``: the desktop app's own preferences for this game (sound, settings, the mods'
   switches), passed to it as ``--prefs`` so two games never share them.
 
@@ -12,21 +14,31 @@ The launcher writes the profile; before a launch it copies the profile's mods in
 prefs, so the game starts the way its profile says. The first time an old world is launched
 its prefs are a copy (never a move) of the shared ones. Deleting a game moves its folder to
 ``data/_trash/`` and never removes anything.
+
+A game with ``needs`` on is played with a ``config.toml`` of its own, written in its folder
+at every launch (`write_needs_config`): the mode's config with default.toml's ``[needs]``
+section switched on (docs/design/needs.md §18).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shutil
+import tomllib
 from pathlib import Path
 from typing import Any
+
+from lineage_sim.config import parse_config
 
 from lineage_server.store import write_atomic
 
 PROFILE_FILE = "profile.json"
 PREFS_FILE = "prefs.json"
 TRASH = "_trash"
+NEEDS_CONFIG_FILE = "config.toml"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "sim" / "config" / "default.toml"
 MODS_PREF_KEY = "lineage_mods_state_v1"
 MANIFEST = (
     Path(__file__).resolve().parents[2] / "renderer" / "src" / "mods" / "builtin-manifest.json"
@@ -37,10 +49,16 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "speed": None,
     "day_minutes": None,
     "fullscreen": False,
+    # The needs (ADR 0026): off for every game made before them, on for new ones in the
+    # launcher's form. terrain_cost (needs.md §17) is not offered in the launcher.
+    "needs": False,
+    "terrain_cost": False,
     "mods": {},
     "created": None,
     "last_played": None,
 }
+# The profile's switches: anything but true or false reads as off.
+BOOL_SWITCHES = ("needs", "terrain_cost")
 
 
 def now() -> str:
@@ -75,7 +93,66 @@ def read_profile(folder: Path) -> dict[str, Any]:
         if isinstance(mods, dict)
         else {}
     )
+    # A switch that is not true or false is read as off, as it was before it existed.
+    for key in BOOL_SWITCHES:
+        if not isinstance(profile[key], bool):
+            profile[key] = False
     return profile
+
+
+def needs_section(terrain_cost: bool = False, default: Path = DEFAULT_CONFIG) -> str:
+    """default.toml's ``[needs]`` section, comments and all, with ``enabled`` on and
+    ``terrain_cost`` as asked; every other key keeps default.toml's value."""
+    text = default.read_text(encoding="utf-8")
+    start = re.search(r"^\[needs\][ \t]*$", text, flags=re.MULTILINE)
+    if start is None:
+        raise ValueError(f"{default} has no [needs] section")
+    following = re.search(r"^\[", text[start.end() :], flags=re.MULTILINE)
+    section = text[start.start() : start.end() + following.start() if following else len(text)]
+    section, enabled = re.subn(r"^enabled = false$", "enabled = true", section, flags=re.MULTILINE)
+    if enabled != 1:
+        raise ValueError(f"[needs] in {default} does not say enabled = false once")
+    if terrain_cost:
+        section, cost = re.subn(
+            r"^terrain_cost = false$", "terrain_cost = true", section, flags=re.MULTILINE
+        )
+        if cost != 1:
+            raise ValueError(f"[needs] in {default} does not say terrain_cost = false once")
+    return section.rstrip() + "\n"
+
+
+def needs_config_text(
+    base: Path, terrain_cost: bool = False, default: Path = DEFAULT_CONFIG
+) -> str:
+    """The text of a game's config with the needs on: ``base`` (the mode's config, which must
+    not have a ``[needs]`` section of its own) followed by `needs_section`. Checked by
+    ``parse_config`` before it is returned."""
+    text = base.read_text(encoding="utf-8")
+    if "needs" in tomllib.loads(text):
+        raise ValueError(f"{base} already has a [needs] section")
+    derived = (
+        f"# Written by the launcher at every launch of this game: {base.name} with default.toml's\n"
+        "# [needs] section switched on (docs/design/needs.md §18). Edits here are overwritten.\n\n"
+        + text.rstrip()
+        + "\n\n"
+        + needs_section(terrain_cost, default)
+    )
+    config = parse_config(derived)
+    if not config.needs.enabled or config.needs.terrain_cost != terrain_cost:
+        raise ValueError("the derived config does not switch the needs as asked")
+    return derived
+
+
+def write_needs_config(
+    folder: Path, base: Path, terrain_cost: bool = False, default: Path = DEFAULT_CONFIG
+) -> Path:
+    """Write ``folder/config.toml`` (atomically, anew at each launch, so it never falls
+    behind default.toml) and return it."""
+    text = needs_config_text(base, terrain_cost, default)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / NEEDS_CONFIG_FILE
+    write_atomic(path, text.encode("utf-8"))
+    return path
 
 
 def write_profile(folder: Path, profile: dict[str, Any]) -> None:

@@ -108,7 +108,14 @@ def test_launch_starts_the_desktop_app_on_the_world(tmp_path: Path, mode: str) -
     spawned = Spawned()
     api = _api(tmp_path, spawned)
     result = api.launch("island", mode, True)
-    assert result == {"ok": True, "pid": 4242, "world": "island", "mode": mode}
+    assert result == {
+        "ok": True,
+        "pid": 4242,
+        "world": "island",
+        "mode": mode,
+        "needs": False,
+        "building": False,
+    }
     (command,) = spawned.commands
     assert command[:3] == [sys.executable, "-m", "lineage_server.desktop"]
 
