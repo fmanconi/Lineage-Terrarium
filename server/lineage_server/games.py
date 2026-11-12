@@ -1,0 +1,169 @@
+"""Games: a world's folder under ``data/`` plus what the launcher keeps about how to play it.
+
+A *game* is one folder of ``data/`` (its saves, ``saves/``, are the world; the folder's name
+is the game's name) with two small files beside them, both optional:
+
+* ``profile.json``: how it is played (live or simulated, the speed and the length of a day,
+  full screen) and which of the scene's built-in mods are on, with when it was last played;
+* ``prefs.json``: the desktop app's own preferences for this game (sound, settings, the mods'
+  switches), passed to it as ``--prefs`` so two games never share them.
+
+The launcher writes the profile; before a launch it copies the profile's mods into the
+prefs, so the game starts the way its profile says. The first time an old world is launched
+its prefs are a copy (never a move) of the shared ones. Deleting a game moves its folder to
+``data/_trash/`` and never removes anything.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from lineage_server.store import write_atomic
+
+PROFILE_FILE = "profile.json"
+PREFS_FILE = "prefs.json"
+TRASH = "_trash"
+MODS_PREF_KEY = "lineage_mods_state_v1"
+MANIFEST = (
+    Path(__file__).resolve().parents[2] / "renderer" / "src" / "mods" / "builtin-manifest.json"
+)
+
+DEFAULT_PROFILE: dict[str, Any] = {
+    "mode": "fast",
+    "speed": None,
+    "day_minutes": None,
+    "fullscreen": False,
+    "mods": {},
+    "created": None,
+    "last_played": None,
+}
+
+
+def now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat(timespec="microseconds")
+
+
+def builtin_mods() -> list[dict[str, Any]]:
+    """The scene's built-in mods (id, name, description, default), as the renderer's
+    manifest lists them; empty if it is missing."""
+    try:
+        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [m for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
+
+
+def read_profile(folder: Path) -> dict[str, Any]:
+    """The game's profile, with the defaults for whatever is missing or unreadable."""
+    profile = dict(DEFAULT_PROFILE)
+    profile["mods"] = {}
+    try:
+        data = json.loads((folder / PROFILE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return profile
+    if isinstance(data, dict):
+        for key in DEFAULT_PROFILE:
+            if key in data:
+                profile[key] = data[key]
+    mods = profile["mods"]
+    profile["mods"] = (
+        {str(k): v for k, v in mods.items() if isinstance(v, bool)}
+        if isinstance(mods, dict)
+        else {}
+    )
+    return profile
+
+
+def write_profile(folder: Path, profile: dict[str, Any]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    clean = {key: profile.get(key, DEFAULT_PROFILE[key]) for key in DEFAULT_PROFILE}
+    write_atomic(folder / PROFILE_FILE, (json.dumps(clean, indent=2) + "\n").encode())
+
+
+def _read_prefs(path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, str)}
+
+
+def prepare_prefs(folder: Path, shared: Path, mods: dict[str, bool]) -> Path:
+    """Make ``folder/prefs.json`` ready for a launch and return it. A game that has none
+    starts from a copy of the ``shared`` prefs; the profile's ``mods`` are then written
+    over the mods' switches (those it does not name keep whatever the game had)."""
+    path = folder / PREFS_FILE
+    prefs = _read_prefs(path) if path.is_file() else _read_prefs(shared)
+    if mods:
+        try:
+            state = json.loads(prefs.get(MODS_PREF_KEY, "{}"))
+        except ValueError:
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        state.update(mods)
+        prefs[MODS_PREF_KEY] = json.dumps(state, separators=(",", ":"))
+    folder.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, (json.dumps(prefs, indent=1, sort_keys=True) + "\n").encode())
+    return path
+
+
+def mods_state(folder: Path, shared: Path | None = None) -> dict[str, bool]:
+    """The built-in mods' switches the game will start with: the manifest's defaults, the
+    game's own prefs (the shared ones if it has none yet) over them, then the profile's choices."""
+    state = {m["id"]: bool(m.get("default", True)) for m in builtin_mods()}
+    own = folder / PREFS_FILE
+    # A game that has not been launched yet will start from the shared prefs.
+    prefs = _read_prefs(own) if own.is_file() or shared is None else _read_prefs(shared)
+    try:
+        saved = json.loads(prefs.get(MODS_PREF_KEY, "{}"))
+    except ValueError:
+        saved = {}
+    if isinstance(saved, dict):
+        state.update({k: v for k, v in saved.items() if k in state and isinstance(v, bool)})
+    state.update({k: v for k, v in read_profile(folder)["mods"].items() if k in state})
+    return state
+
+
+def trash(data: Path, name: str) -> Path:
+    """Move a game's folder to ``data/_trash/<name>-<stamp>`` and return where it went."""
+    source = data / name
+    target_dir = data / TRASH
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
+    target = target_dir / f"{name}-{stamp}"
+    shutil.move(str(source), str(target))
+    return target
+
+
+def duplicate(data: Path, source: str, name: str) -> None:
+    """Copy a game under a new name: its profile, its prefs and its newest save, with the
+    archives of worlds that ended. Older saves are left behind (they can be large)."""
+    from lineage_server.store import save_instant
+
+    src, dst = data / source, data / name
+    shutil.copytree(src, dst, ignore=_skip(src), dirs_exist_ok=False)
+    saves = dst / "saves"
+    kept = (
+        sorted(p for p in saves.glob("*") if save_instant(p.name) is not None)
+        if saves.is_dir()
+        else []
+    )
+    for old in kept[:-1]:
+        old.unlink()
+    profile = read_profile(dst)
+    profile["created"], profile["last_played"] = now(), None
+    write_profile(dst, profile)
+
+
+def _skip(src: Path) -> Any:
+    def ignore(directory: str, names: list[str]) -> list[str]:
+        return [n for n in names if Path(directory) == src and n == "webview_profile"]
+
+    return ignore

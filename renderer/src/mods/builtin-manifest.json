@@ -1,0 +1,86 @@
+[
+  {
+    "id": "dashboard-buttons",
+    "name": "Key Bar",
+    "description": "The bar of keys at the bottom right, with buttons that can be clicked.",
+    "default": true
+  },
+  {
+    "id": "purposeful-wanderer",
+    "name": "Steady Walking",
+    "description": "Animals walk on ahead instead of turning on the spot.",
+    "default": true
+  },
+  {
+    "id": "christmas-yule",
+    "name": "Winter Holidays",
+    "description": "Snowfall, lights on the trees, a star, and hats on the animals.",
+    "default": false
+  },
+  {
+    "id": "pack-warfare",
+    "name": "Packs and Rivals",
+    "description": "Animals of a species move together, larger groups keep a nest, and rival species face off.",
+    "default": true
+  },
+  {
+    "id": "dramatic-director",
+    "name": "Event Camera",
+    "description": "The camera goes to births, hunts, face-offs, deaths and rare genes as they happen.",
+    "default": true
+  },
+  {
+    "id": "footprints-trails",
+    "name": "Footprints and Trails",
+    "description": "Animals leave footprints, routes wear into game trails, and grazing marks crop pasture.",
+    "default": true
+  },
+  {
+    "id": "health-bars",
+    "name": "Health & Stats Bars",
+    "description": "Telemetry bars (Health, Stamina, Hunger, Thirst) in smart, always, or focused mode. Toggle mode with [H].",
+    "default": true
+  },
+  {
+    "id": "seasons-flair",
+    "name": "Seasonal Details",
+    "description": "Falling leaves in autumn, petals in spring, warmer light in summer.",
+    "default": true
+  },
+  {
+    "id": "eco-heatmap",
+    "name": "Data Overlays",
+    "description": "Maps over the scene of plant cover, animal numbers and grazing.",
+    "default": false
+  },
+  {
+    "id": "biophony-soundscape",
+    "name": "Ambient Sound",
+    "description": "Sound from the scene: wind, surf, rain and the animals. U mutes, - and + set the volume, 0 resets it.",
+    "default": true
+  },
+  {
+    "id": "xl-scale",
+    "name": "Close Zoom and Body Sizes",
+    "description": "A closer zoom in the local view (Z or the mouse wheel), and a wider range of body sizes.",
+    "default": true
+  },
+  {
+    "id": "formicarium",
+    "name": "Ant Colonies",
+    "description": "Ant nests, scent trails between nests and food, workers and soldiers, and carrion carried away.",
+    "default": true
+  },
+  {
+    "id": "fauna-analyst",
+    "name": "Fauna Analyst",
+    "description": "Scientific ecosystem diagnostics: vectors, population heatmaps, hunting kill zones, and pack territories. Cycle mode with [E].",
+    "default": true
+  },
+  {
+    "id": "explorer-cctv",
+    "name": "Explorer & Wildlife CCTV",
+    "description": "Manual camera controls (WASD/arrows/drag), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and Patrol mode.",
+    "default": true
+  }
+]
