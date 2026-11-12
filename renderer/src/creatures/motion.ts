@@ -27,6 +27,14 @@ const PAUSE_MIN_S = 1.5;
 const PAUSE_MAX_S = 5;
 /** After a pause, the chance it strolls rather than pausing again. */
 const STROLL_CHANCE = 0.6;
+/**
+ * Resting, satiated, as the sim says (needs step 6): it strolls with this chance after a
+ * pause, and its pauses last this many times as long. Measured on a still anchor over ten
+ * minutes (tests/creatures/straightness.test.ts): about 9 strolls a minute and 60 cells
+ * walked inside a leash of one cell without it (the "going round" the owner saw).
+ */
+const REST_STROLL_CHANCE = 0.15;
+const REST_PAUSE_LONGER = 2.5;
 /** Places tried when choosing where to stroll to. */
 const STROLL_TRIES = 8;
 /** Places along the way to a stroll's goal that must be free too, besides the goal (R5). */
@@ -126,6 +134,8 @@ export interface Motion {
   following: boolean;
   /** Where behind her it last made for, walking to a new place (`TRAIL_REGOAL_CELLS`). */
   aimed: Point;
+  /** Resting, satiated, as the sim says (needs step 6): it strolls little. */
+  rests?: boolean;
 }
 
 /** What `drive` needs of the body. */
@@ -299,14 +309,16 @@ export function drive(
     // Only the head turns: the body stays as it stood.
     walker.heading = keep(walker, turnToward(walker.heading, motion.look, LOOK_RATE, dtS));
     if (motion.timer <= 0) {
+      const rests = motion.rests === true;
       if (
         !motion.following &&
-        random() < STROLL_CHANCE &&
+        random() < (rests ? REST_STROLL_CHANCE : STROLL_CHANCE) &&
         chooseStroll(motion, walker.head, walker.heading, reach, random, free)
       ) {
         motion.mode = "stroll";
       } else {
-        pause(motion, walker.heading, lerp(PAUSE_MIN_S, PAUSE_MAX_S, random()));
+        const longer = rests ? REST_PAUSE_LONGER : 1;
+        pause(motion, walker.heading, longer * lerp(PAUSE_MIN_S, PAUSE_MAX_S, random()));
       }
     }
     return 0;

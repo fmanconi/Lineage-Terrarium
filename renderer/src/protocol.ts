@@ -253,6 +253,10 @@ export interface CreaturesMessage {
    */
   fleeing?: number[];
   /**
+   * The creatures among `ids` that rested, satiated, in the sim's last tick (needs step 3): drawn standing more and strolling less (needs step 6). Only in worlds with [needs] enabled.
+   */
+  resting?: number[];
+  /**
    * The creatures among `ids` that landed from the sea since the last creatures message (R5): founders, strangers, the ark's. Absent when none did, and from streams recorded before R5's arrivals.
    */
   landed?: number[];

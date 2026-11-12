@@ -194,7 +194,7 @@ def test_groups_travel_only_with_the_needs_on(world: World) -> None:
 def test_thirst_drinking_and_flight_travel_only_with_the_needs_on(world: World) -> None:
     """Step 6: each one's water in sixteenths, who drank, who flees; only with the needs on."""
     off = encode.creatures_message(world)
-    assert not {"water", "drinking", "fleeing"} & set(off)
+    assert not {"water", "drinking", "fleeing", "resting"} & set(off)
     config = parse_config(CONFIG.read_text(encoding="utf-8"))
     on_config = replace(config, needs=replace(config.needs, enabled=True))
     on = World.restore(on_config, io.loads(SAVE.read_bytes()))
@@ -207,6 +207,8 @@ def test_thirst_drinking_and_flight_travel_only_with_the_needs_on(world: World) 
     ids = fauna.ids.tolist()
     assert message["drinking"] == [i for i, d in zip(ids, fauna.drinking, strict=True) if d]
     assert message["fleeing"] == [i for i, f in zip(ids, fauna.fleeing, strict=True) if f]
+    assert message["resting"] == [i for i, r in zip(ids, fauna.resting, strict=True) if r]
+    assert message["resting"]  # the satiated rest (step 3)
     # A day by the island's water: someone drank in the last tick.
     assert message["drinking"]
 
