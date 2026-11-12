@@ -1430,6 +1430,27 @@ counter in the top-right corner (`?fps`) and reports every frame's interval, by 
 `tools/showcase.py` (`?post=`), which runs it on the board and sums it up on Ctrl+C
 (`deploy/README.md`). Filmed on the PC (`?showcase&film`) it is the README's trailer.
 
+## The needs drawn (needs step 6, ADR 0026)
+
+With `[needs] enabled` the stream carries what the sim knows of water, thirst, groups and
+fights, and the scene draws that instead of making it up. Without the needs the stream and
+the scene are as before.
+
+**Fresh water** (`terrain/lakes.ts`). The `land` message carries `lakes` (each lake cell's
+depth of water, the drought's loss taken off) and `springs` (their cells). The painters know
+one water, the sea, so `landOf` lets the fresh water in as sea: a lake cell is lowered to
+as far below the sea as its water is deep and covered in `WATER`, a spring is a pool of one
+cell 0.012 deep (the shallowest band), and the ground round them is let down with them by
+the water's height over the sea, in full next to it and a third less each cell out over
+three cells, never under the waterline (0.005 above it, so walkers stand on the shore to
+drink). So a lake is drawn by the same painter, CPU or GPU, as the sea in the map, the
+middle and the local view: the sea's colours by depth, a sand shore, foam and the swash,
+glints, the walkers keeping to its shore and swimmers able to swim in it; a lake sits in a
+hollow rather than below a cliff, and its rim is sand and grass even among rock. A lake
+changes as the sea does: with each day's `land` (the sim shrinks it in a drought and fills
+it again after rain), and its shore breathes with the same tide. Only the drawing changes:
+the creatures' positions are the sim's.
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is
