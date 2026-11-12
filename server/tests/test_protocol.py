@@ -191,6 +191,27 @@ def test_groups_travel_only_with_the_needs_on(world: World) -> None:
     assert len(message["groups"]) == len(message["ids"])
 
 
+def test_lakes_and_springs_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, renderer step 6: the land carries each lake cell's depth and the springs,
+    only with the needs on."""
+    off = encode.land_message(world)
+    assert "lakes" not in off and "springs" not in off
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    land = encode.land_message(on)
+    assert errors(land, SCHEMA) == []
+    terrain = on.terrain
+    depth = decode(land["lakes"], terrain.height.size).reshape(terrain.height.shape)
+    # Water where the sim has a lake, at least its least depth, and nowhere else.
+    assert terrain.lakes.any()
+    assert np.array_equal(depth > 0, terrain.lakes)
+    least = on_config.needs.lake_min_depth - 0.5 / encode.LAKE_DEPTH_STEPS
+    assert depth[terrain.lakes].min() >= least
+    assert land["springs"] == [[int(c), int(r)] for r, c in terrain.springs]
+    assert land["springs"]
+
+
 def test_a_fight_is_an_event_with_its_winners_and_losers() -> None:
     from lineage_sim.events import CreaturesFought
 

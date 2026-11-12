@@ -234,6 +234,23 @@
         "algae": {
           "description": "Algae on the shallow sea (M11): biomass 0 to [flora] algae_capacity per cell. Absent before M11.",
           "$ref": "#/$defs/Grid"
+        },
+        "lakes": {
+          "description": "Fresh water standing on the land (needs, ADR 0026): the depth of each lake cell's water over its ground, 0–0.1 height units (u8, scale 2550), less what a drought has taken; 0 off a lake. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "$ref": "#/$defs/Grid"
+        },
+        "springs": {
+          "description": "The springs (needs, ADR 0026): the cell [x, y] of each. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
         }
       }
     },

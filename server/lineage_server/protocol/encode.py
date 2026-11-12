@@ -12,6 +12,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
+from lineage_sim import water
 from lineage_sim.events import (
     ChronicleEntry,
     CraterFormed,
@@ -42,6 +43,9 @@ Message = dict[str, Any]
 # Whole numbers per unit of a grid's values.
 HEIGHT_STEPS = 65535
 SHARE_STEPS = 255
+# A lake's depth (needs) goes in u8 steps of 1/2550 of a height unit, up to 0.1: deeper
+# than the sea's second band, so a lake is drawn in the sea's shallow colours.
+LAKE_DEPTH_STEPS = 2550
 
 
 def grid(values: np.ndarray, encoding: str = "u8", scale: float = 1) -> dict[str, Any]:
@@ -76,7 +80,7 @@ def land_message(world: World) -> Message:
     def gene(which: PlantGene) -> dict[str, Any]:
         return grid(np.where(growing, genome[which], 0.0), scale=SHARE_STEPS)
 
-    return {
+    message: Message = {
         "type": "land",
         "protocol": PROTOCOL,
         "t_ms": world.t_ms,
@@ -98,6 +102,15 @@ def land_message(world: World) -> Message:
         "plant_rare": grid(np.where(growing, flora.rare, 0)),
         "rare_genes": [rare.name for rare in RARE_GENES if rare.name is not None],
     }
+    if getattr(world.fauna, "needs", None) is not None:
+        # Fresh water (ADR 0026), only with the needs on: each lake cell's depth as the
+        # creatures drink it, the drought's loss taken off; and the springs' cells.
+        lakes = terrain.lakes
+        filled = water.fill_depressions(terrain.height, terrain.sea_level)
+        depth = np.where(lakes, filled - terrain.height - terrain.dry_depth, 0.0)
+        message["lakes"] = grid(np.clip(depth, 0.0, 0.1), scale=LAKE_DEPTH_STEPS)
+        message["springs"] = [[int(column), int(row)] for row, column in terrain.springs]
+    return message
 
 
 def fauna_message(world: World) -> Message:

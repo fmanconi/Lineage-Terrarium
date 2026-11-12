@@ -88,6 +88,11 @@ export interface LandMessage {
   rare_genes: string[];
   scorch?: Grid1;
   algae?: Grid2;
+  lakes?: Grid3;
+  /**
+   * The springs (needs, ADR 0026): the cell [x, y] of each. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  springs?: [number, number][];
 }
 /**
  * A grid of the world's cells, row by row from the top-left cell, as little-endian whole numbers in base64. A cell's value is its number divided by `scale`.
@@ -121,6 +126,20 @@ export interface Grid1 {
  * A grid of the world's cells, row by row from the top-left cell, as little-endian whole numbers in base64. A cell's value is its number divided by `scale`.
  */
 export interface Grid2 {
+  /**
+   * u8: one byte per cell; u16le: two bytes per cell, little-endian.
+   */
+  encoding: "u8" | "u16le";
+  /**
+   * What a cell's whole number is divided by: 1 for classes and bit masks, 255 or 65535 for shares.
+   */
+  scale: number;
+  data: string;
+}
+/**
+ * A grid of the world's cells, row by row from the top-left cell, as little-endian whole numbers in base64. A cell's value is its number divided by `scale`.
+ */
+export interface Grid3 {
   /**
    * u8: one byte per cell; u16le: two bytes per cell, little-endian.
    */
