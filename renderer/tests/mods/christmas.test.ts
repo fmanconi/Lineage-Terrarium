@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChristmasMod,
   isChristmasActive,
+  isHolidaySeason,
   setChristmasActive,
 } from "../../src/mods/builtin/christmas";
 import { MODS_STORAGE_KEY, ModRegistry, memoryStorage } from "../../src/mods/registry";
@@ -17,16 +18,35 @@ const CTX = {
 
 afterEach(() => {
   setChristmasActive(false);
+  vi.useRealTimers();
 });
 
 describe("ChristmasMod", () => {
-  it("declares itself on by default", () => {
+  it("is on by default only in the holiday season", () => {
     const mod = new ChristmasMod();
     expect(mod.meta.id).toBe("christmas-yule");
     expect(mod.meta.name).toBe("Winter Holidays");
     expect(mod.meta.version).toBe("1.0.0");
     expect(mod.meta.description).toContain("hats on the animals");
-    expect(mod.meta.defaultEnabled).toBe(true);
+    expect(mod.meta.defaultEnabled).toBe(isHolidaySeason(new Date()));
+  });
+
+  it("stays off when the registry starts it in August", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 7, 15));
+    const registry = new ModRegistry(memoryStorage());
+    registry.register(new ChristmasMod());
+    registry.initAll(CTX);
+    expect(isChristmasActive()).toBe(false);
+    expect(registry.isModEnabled("christmas-yule")).toBe(false);
+  });
+
+  it("keeps the holidays from 1 December to 10 January", () => {
+    expect(isHolidaySeason(new Date(2026, 11, 1))).toBe(true);
+    expect(isHolidaySeason(new Date(2027, 0, 10))).toBe(true);
+    expect(isHolidaySeason(new Date(2027, 0, 11))).toBe(false);
+    expect(isHolidaySeason(new Date(2026, 10, 30))).toBe(false);
+    expect(isHolidaySeason(new Date(2026, 7, 15))).toBe(false);
   });
 
   it("switches the festive flag on and off", () => {
@@ -40,7 +60,9 @@ describe("ChristmasMod", () => {
     expect(mod.isEnabled()).toBe(false);
   });
 
-  it("is on when the registry starts it, and its toggle is kept", () => {
+  it("is on when the registry starts it in December, and its toggle is kept", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 20));
     const storage = memoryStorage();
     const registry = new ModRegistry(storage);
     registry.register(new ChristmasMod());
