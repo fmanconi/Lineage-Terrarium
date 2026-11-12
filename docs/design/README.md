@@ -10,6 +10,7 @@ how the world behaves updates the relevant page in the same commit.
 | [plants.md](plants.md) | Vegetation grid, plant genome, succession, fire, grazing | M3, M7 |
 | [creatures.md](creatures.md) | Genome, body, brain, learning, reproduction, species | M4–M7 |
 | [needs.md](needs.md) | Proposal: hunger, thirst, water on the map, groups and fights, migration | ADR 0026 |
+| [flight.md](flight.md) | Proposal: flying animals, the trade-off and four looks to choose from (`flight-sheet.html`) | after ADR 0026 |
 | [presence.md](presence.md) | Owner presence as the sun, calendar, god powers | M8 |
 | [chronicle.md](chronicle.md) | Event detection, importance, chronicle text, bestiary | M9 |
 | [renderer.md](renderer.md) | Pixel-art scene, layers, the device spike and what it measures | R0–R4 |

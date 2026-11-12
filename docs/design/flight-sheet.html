@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Flying animals: four looks to choose from</title>
+<style>
+  body { margin: 0; padding: 20px; background: #1d1830; color: #faf3e1; font: 14px/1.4 "Courier New", monospace; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: #f4c95d; letter-spacing: 3px; }
+  p.note { margin: 0 0 14px; color: #a99bb8; max-width: 960px; }
+  table { border-collapse: separate; border-spacing: 8px; }
+  th { text-align: left; color: #e8d5a9; font-weight: normal; padding: 0 0 2px; }
+  th b { display: block; color: #f4c95d; }
+  td.row { color: #a99bb8; width: 90px; vertical-align: middle; }
+  canvas { image-rendering: pixelated; background: #4f8f42; display: block; width: 288px; height: 240px; border: 3px solid #3e2418; }
+</style>
+</head>
+<body>
+<h1>FLYING ANIMALS</h1>
+<p class="note">
+  Four ways a flying species could look, sketched with the game's palette and its hard pixel
+  edges. Each is drawn on the ground, taking off, cruising and gliding. The dark patch on the grass is the
+  <b>shadow</b>: the higher the animal, the smaller and fainter it is, and the further it falls from the body,
+  so altitude reads without a number. These are sketches to choose between, not the final bodies.
+</p>
+<table id="sheet"></table>
+<script>
+"use strict";
+const W = 48, H = 40, GROUND = 32;
+
+function ctxOf(canvas) { canvas.width = W; canvas.height = H; return canvas.getContext("2d"); }
+function px(c, x, y, col) { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), 1, 1); }
+function ell(c, cx, cy, rx, ry, col) {
+  for (let y = -ry; y <= ry; y++) for (let x = -rx; x <= rx; x++)
+    if ((x * x) / (rx * rx + 0.25) + (y * y) / (ry * ry + 0.25) <= 1) px(c, cx + x, cy + y, col);
+}
+function line(c, x0, y0, x1, y1, col) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let e = dx + dy;
+  for (;;) {
+    px(c, x0, y0, col);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e;
+    if (e2 >= dy) { e += dy; x0 += sx; }
+    if (e2 <= dx) { e += dx; y0 += sy; }
+  }
+}
+function poly(c, pts, col) {
+  const ys = pts.map((p) => p[1]);
+  for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++) {
+    const xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+      if ((ay <= y && by > y) || (by <= y && ay > y)) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.round(xs[i]); x <= Math.round(xs[i + 1]); x++) px(c, x, y, col);
+  }
+}
+function shadow(c, x, lift, base) {
+  // Higher: smaller, fainter, and thrown a little to the side.
+  const k = Math.max(0.35, 1 - lift / 26);
+  c.fillStyle = `rgba(20,40,20,${0.15 + 0.3 * k})`;
+  const rx = Math.round(base * k), ry = Math.max(1, Math.round(base * k * 0.28));
+  const cx = x + Math.round(lift * 0.35);
+  for (let y = -ry; y <= ry; y++) for (let xx = -rx; xx <= rx; xx++)
+    if ((xx * xx) / (rx * rx + 0.25) + (y * y) / (ry * ry + 0.25) <= 1) c.fillRect(cx + xx, GROUND + 3 + y, 1, 1);
+}
+// wing: -1 = down, 0 = out, 1 = up
+const STATES = [
+  { name: "On the ground", lift: 0, wing: -1, folded: true },
+  { name: "Taking off", lift: 7, wing: 1 },
+  { name: "Cruising", lift: 15, wing: -0.6 },
+  { name: "Gliding", lift: 15, wing: 0.1 },
+];
+
+const DESIGNS = [
+  {
+    id: "A · Feathered flyer",
+    about: "Bird-like: a body held level, two feathered wings that sweep up and down, a tail, a beak. Feathers read well at small sizes.",
+    draw(c, s) {
+      const x = 22, y = GROUND - 5 - s.lift, body = "#8a5a3a", wing = "#c9a06a", dark = "#4b2e20";
+      shadow(c, x, s.lift, 8);
+      if (s.lift === 0) { line(c, x - 2, y + 3, x - 2, GROUND, dark); line(c, x + 2, y + 3, x + 2, GROUND, dark); }
+      poly(c, [[x - 6, y], [x - 12, y - 2], [x - 12, y + 2]], dark); // tail
+      ell(c, x, y, 7, 3, body);
+      ell(c, x + 7, y - 2, 2, 2, body);
+      px(c, x + 9, y - 2, "#e8833a"); px(c, x + 10, y - 2, "#e8833a"); px(c, x + 8, y - 3, "#10081c");
+      if (s.folded) { poly(c, [[x - 5, y - 1], [x + 3, y - 1], [x + 1, y + 2], [x - 6, y + 1]], wing); return; }
+      const up = s.wing, tipY = y - 2 - up * 9, tipX = x - 6 - Math.abs(up) * 2;
+      poly(c, [[x + 3, y - 2], [tipX + 6, tipY], [tipX - 3, tipY + 2], [x - 5, y - 1]], wing);
+      line(c, x - 4, y - 2, tipX, tipY, dark);
+    },
+  },
+  {
+    id: "B · Membrane wings",
+    about: "Bat-like: the wing is skin stretched between long limbs, with a scalloped edge. It reuses the limbs the genome already has, so a species could grow into it.",
+    draw(c, s) {
+      const x = 22, y = GROUND - 5 - s.lift, body = "#5d4a73", skin = "#8b6fa8", dark = "#2d1f3d";
+      shadow(c, x, s.lift, 10);
+      if (s.lift === 0) { line(c, x - 2, y + 3, x - 3, GROUND, dark); line(c, x + 2, y + 3, x + 3, GROUND, dark); }
+      ell(c, x, y, 5, 3, body);
+      ell(c, x + 5, y - 1, 2, 2, body);
+      px(c, x + 5, y - 4, body); px(c, x + 7, y - 4, body); px(c, x + 6, y - 1, "#f4c95d");
+      if (s.folded) { poly(c, [[x - 4, y - 2], [x + 3, y - 2], [x, y + 3], [x - 5, y + 2]], skin); return; }
+      const up = s.wing, wristX = x - 5, wristY = y - 3 - up * 8, tipX = x - 14 + (1 - Math.abs(up)) * 3, tipY = y - 2 - up * 4;
+      poly(c, [[x, y - 2], [wristX, wristY], [tipX, tipY], [tipX + 3, tipY + 4], [wristX - 1, wristY + 7], [x - 5, y + 2], [x, y + 2]], skin);
+      line(c, x, y - 2, wristX, wristY, dark);
+      line(c, wristX, wristY, tipX, tipY, dark);
+      line(c, wristX, wristY, tipX + 3, tipY + 4, dark);
+    },
+  },
+  {
+    id: "C · Insect wings",
+    about: "Insect-like: a thin body, two pairs of clear wings that blur when they beat, long legs. Small and quick; hovering is natural to it.",
+    draw(c, s) {
+      const x = 22, y = GROUND - 5 - s.lift, body = "#2f5d3a", leg = "#183a22";
+      shadow(c, x, s.lift, 6);
+      if (s.lift === 0) { for (const dx of [-3, 0, 3]) line(c, x + dx, y + 1, x + dx - 1, GROUND, leg); }
+      ell(c, x - 5, y + 1, 3, 2, body); ell(c, x, y, 3, 2, body); ell(c, x + 5, y - 1, 2, 2, body);
+      px(c, x + 6, y - 2, "#f4c95d");
+      if (s.folded) { line(c, x - 5, y - 2, x + 2, y - 3, "#cfe8f0"); return; }
+      const alpha = s.wing === 0.1 ? "rgba(207,232,240,0.85)" : "rgba(207,232,240,0.55)";
+      const lift = -s.wing * 8 - 6;
+      c.fillStyle = alpha;
+      for (const [ox, len, tilt] of [[0, 11, 0], [-3, 9, 2]]) {
+        const ex = x - 4 - ox - len * 0.3, ey = y + lift - tilt;
+        poly(c, [[x + 1 - ox, y - 2], [ex, ey], [ex + 3, ey + 3], [x + 3 - ox, y - 1]], alpha);
+      }
+    },
+  },
+  {
+    id: "D · Glider",
+    about: "Manta-like: no separate wings; the whole body is a broad, flat blade that ripples at its edges and rides the air. Big shadow, calm movement, no flapping to animate.",
+    draw(c, s) {
+      const x = 22, y = GROUND - 5 - s.lift, body = "#3d7bb0", belly = "#9cc4e0", dark = "#1d3f66";
+      shadow(c, x, s.lift, 12);
+      const ripple = s.folded ? 0 : s.wing * 2;
+      const span = s.folded ? 6 : 14;
+      poly(c, [[x + 8, y], [x + 2, y - 2 - Math.abs(ripple) - (s.folded ? 0 : 2)], [x - span, y - 1 - ripple], [x - span + 3, y + 1], [x - span, y + 3 + ripple], [x + 2, y + 3 + Math.abs(ripple)]], body);
+      poly(c, [[x + 6, y], [x - 4, y + 1], [x - span + 5, y + 2], [x + 2, y + 3]], belly);
+      px(c, x + 5, y - 1, "#10081c");
+      line(c, x - span + 2, y + 1, x - span - 5, y + 2 - ripple, dark); // tail
+      if (s.folded) line(c, x + 1, y + 3, x + 1, GROUND, dark);
+    },
+  },
+];
+
+const table = document.getElementById("sheet");
+const head = table.insertRow();
+head.insertCell().outerHTML = "<th></th>";
+for (const d of DESIGNS) {
+  const th = document.createElement("th");
+  th.innerHTML = `<b>${d.id}</b><span style="color:#a99bb8;display:block;max-width:288px;font-size:12px">${d.about}</span>`;
+  head.append(th);
+}
+for (const s of STATES) {
+  const row = table.insertRow();
+  const label = row.insertCell(); label.className = "row"; label.textContent = s.name;
+  for (const d of DESIGNS) {
+    const canvas = document.createElement("canvas");
+    const c = ctxOf(canvas);
+    c.fillStyle = "#4f8f42"; c.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) { const gx = (i * 37) % W, gy = GROUND + 1 + ((i * 11) % 7); px(c, gx, gy, i % 3 ? "#5c9e4a" : "#3f7a35"); }
+    d.draw(c, s);
+    row.insertCell().append(canvas);
+  }
+}
+</script>
+</body>
+</html>
