@@ -17,6 +17,7 @@ import logging
 import threading
 import time
 import urllib.request
+import zlib
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
@@ -45,6 +46,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GAME_DATA = REPO_ROOT / "data" / "game-fast-life"
 DEFAULT_DIST = REPO_ROOT / "renderer" / "dist-kiosk"
 WINDOW_TITLE = "Lineage: Terrarium"
+# A new game with the needs on: sim-days its creatures evolve with them before it opens
+# (docs/design/needs.md §18, measured there).
+NEEDS_EVO_DAYS = 570
 
 # The floating miniature (picture-in-picture): a frameless, always-on-top window holding the
 # scene alone, like a browser's video pop-out. It keeps the scene's shape (1024 x 600), opens
@@ -423,12 +427,37 @@ def bootstrap_fast_world(
     years_ahead: int = 400,
     seed: int = 242690,
 ) -> Path:
-    """Create or seed an immediately lush, multi-species continent in ``data_dir``."""
+    """Create or seed an immediately lush, multi-species continent in ``data_dir``.
+
+    With the needs on (``config.needs.enabled``) the 400-year island is not inherited: its
+    creatures evolved without them and have no instinct for water. An island of its own is
+    built instead (400 years of land and plants, then NEEDS_EVO_DAYS of creatures evolving
+    with hunger and thirst; docs/design/needs.md §18), from a seed drawn from the folder's name.
+    """
     store = Store(data_dir)
     store.clean()
     existing = store.load_newest(io.loads)
     if existing is not None:
         return existing.path
+
+    if config.needs.enabled:
+        from deploy.bootstrap_400y import build_future_world
+
+        # Below 2**31, with room for the bootstrap's retries (seed + attempt).
+        own_seed = zlib.crc32(data_dir.name.encode("utf-8")) % (2**31 - 8)
+        log.info(
+            "Evolving an island with the needs for %s (seed %d, %d days of creatures) ...",
+            data_dir,
+            own_seed,
+            NEEDS_EVO_DAYS,
+        )
+        return build_future_world(
+            data_dir,
+            years_ahead=years_ahead,
+            seed=own_seed,
+            needs=config.needs,
+            evo_days=NEEDS_EVO_DAYS,
+        )
 
     log.info("Seeding initial fast-life continent in %s ...", data_dir)
     # Check if a 400-year evolved world already exists in data/local-400y
