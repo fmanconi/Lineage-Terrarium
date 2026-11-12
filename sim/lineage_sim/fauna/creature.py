@@ -282,11 +282,9 @@ def upkeep(
     )
 
 
-def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Values) -> Values:
-    """How much harder than on flat bare ground a step is for each creature (>= 1, phase 9):
-    ``slope`` and forest ``density`` are the underfoot cells' values in [0, 1]. The body is
-    what decides, with no gene of its own: size, armour and swimming make a slope hard, legs
-    make it easier; a big body is hindered by a forest and a small one slips through."""
+def terrain_hardness(needs: NeedsConfig, genes: Genes) -> tuple[Values, Values]:
+    """How hard a full slope (``climb``) and a full forest (``bulk``) are for each body, as
+    the two factors of `terrain_effort`."""
     size = genes[:, Gene.SIZE]
     climb = (
         (0.4 + needs.climb_size * size + needs.climb_armour * genes[:, Gene.ARMOUR])
@@ -294,6 +292,35 @@ def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Val
         * (1.0 - needs.climb_limbs * genes[:, Gene.LIMBS])
     )
     bulk = needs.bulk_floor + needs.bulk_size * size
+    return climb.astype(np.float32), bulk.astype(np.float32)
+
+
+def terrain_senses(
+    slope: NDArray[np.float32],
+    density: NDArray[np.float32],
+    positions: Positions,
+    gain: float,
+) -> tuple[Values, Values, Values, Values]:
+    """The way the slope and the forest density rise from each creature, as (slope x, slope
+    y, forest x, forest y): the field's difference a few cells either side, times ``gain``
+    and squashed into (-1, 1), as the land gradient is."""
+    g = np.float32(gain)
+    slope_x, slope_y = _gradient(slope, positions)
+    forest_x, forest_y = _gradient(density, positions)
+    return (
+        np.tanh(g * slope_x).astype(np.float32),
+        np.tanh(g * slope_y).astype(np.float32),
+        np.tanh(g * forest_x).astype(np.float32),
+        np.tanh(g * forest_y).astype(np.float32),
+    )
+
+
+def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Values) -> Values:
+    """How much harder than on flat bare ground a step is for each creature (>= 1, phase 9):
+    ``slope`` and forest ``density`` are the underfoot cells' values in [0, 1]. The body is
+    what decides, with no gene of its own: size, armour and swimming make a slope hard, legs
+    make it easier; a big body is hindered by a forest and a small one slips through."""
+    climb, bulk = terrain_hardness(needs, genes)
     effort = 1.0 + needs.slope_cost * slope * climb + needs.forest_cost * density * bulk
     return effort.astype(np.float32)
 
