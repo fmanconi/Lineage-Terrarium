@@ -69,10 +69,17 @@ class Sense(IntEnum):
     WATER = 22  # water reserve as a share of capacity
     WATER_X = 23  # way to the nearest fresh water in sense range, × thirst's urgency
     WATER_Y = 24
+    # The ground (needs phase 9), only in brains of a world with [needs] terrain_cost on: the
+    # way the slope and the forest density rise, as LAND_X/Y does for land.
+    SLOPE_X = 25
+    SLOPE_Y = 26
+    FOREST_X = 27
+    FOREST_Y = 28
 
 
 SENSE_COUNT = 22  # the senses every brain has
-NEEDS_SENSE_COUNT = len(Sense)  # with the needs on
+NEEDS_SENSE_COUNT = 25  # with the needs on
+TERRAIN_SENSE_COUNT = len(Sense)  # with the cost of the ground on too
 HIDDEN = 8
 OUTPUTS = 2  # steering x, y
 
@@ -85,7 +92,7 @@ def weight_count(senses: int) -> int:
 def senses_of(weights: NDArray[np.float32]) -> int:
     """How many inputs the brains in ``weights`` (one row each) take."""
     width = int(weights.shape[1])
-    for senses in (SENSE_COUNT, NEEDS_SENSE_COUNT):
+    for senses in (SENSE_COUNT, NEEDS_SENSE_COUNT, TERRAIN_SENSE_COUNT):
         if weight_count(senses) == width:
             return senses
     raise ValueError(f"no brain has {width} weights")
@@ -93,6 +100,17 @@ def senses_of(weights: NDArray[np.float32]) -> int:
 
 WEIGHT_COUNT = weight_count(SENSE_COUNT)
 NEEDS_WEIGHT_COUNT = weight_count(NEEDS_SENSE_COUNT)
+TERRAIN_WEIGHT_COUNT = weight_count(TERRAIN_SENSE_COUNT)
+
+
+def sense_count(needs: NeedsConfig | None) -> int:
+    """How many senses the brains of a world have: 22, 25 with the needs on, 29 with the
+    cost of the ground too."""
+    if needs is None or not needs.enabled:
+        return SENSE_COUNT
+    return TERRAIN_SENSE_COUNT if needs.terrain_cost else NEEDS_SENSE_COUNT
+
+
 # Directional senses whose gains are learned during life, by their x component (the y
 # component is the next sense).
 FOLLOWED = (Sense.FOOD_X, Sense.PREY_X, Sense.THREAT_X, Sense.MATE_X, Sense.LAND_X,
@@ -214,7 +232,7 @@ def founder_weights(
     small random weights everywhere else. With ``needs`` on, the brain has the water senses
     and the instinct to go to water when thirsty."""
     n = genes.shape[0]
-    s = NEEDS_SENSE_COUNT if needs is not None and needs.enabled else SENSE_COUNT
+    s = sense_count(needs)
     weights = rng.normal(0.0, cfg.founder_brain_sigma, (n, weight_count(s))).astype(np.float32)
     direct = weights[:, : s * OUTPUTS].reshape(n, OUTPUTS, s).copy()
     diet, aquatic = genes[:, Gene.DIET], genes[:, Gene.AQUATIC]
@@ -229,9 +247,20 @@ def founder_weights(
         # Keep some distance from the nearest of its kind, so a group spreads over its food.
         (Sense.NEIGHBOUR_X, Sense.NEIGHBOUR_Y, np.full(n, -cfg.instinct_space)),
     )
-    if needs is not None and s == NEEDS_SENSE_COUNT:
+    if needs is not None and s >= NEEDS_SENSE_COUNT:
         # Go to water when thirsty (the sense is 0 when it is not).
         instincts += ((Sense.WATER_X, Sense.WATER_Y, np.full(n, needs.instinct_water)),)
+    if needs is not None and s == TERRAIN_SENSE_COUNT:
+        # Keep off the ground that costs this body the most: a founder avoids a slope in
+        # proportion to how badly its body climbs, and a forest as it is bulky. The weights
+        # then drift as evolution finds where each body is better off.
+        from lineage_sim.fauna.creature import terrain_hardness
+
+        climb, bulk = terrain_hardness(needs, genes)
+        instincts += (
+            (Sense.SLOPE_X, Sense.SLOPE_Y, -needs.instinct_terrain * climb),
+            (Sense.FOREST_X, Sense.FOREST_Y, -needs.instinct_terrain * bulk),
+        )
     for sense_x, sense_y, strength in instincts:
         direct[:, 0, sense_x] += strength
         direct[:, 1, sense_y] += strength
@@ -247,30 +276,33 @@ def _blocks(weights: Weights, s: int) -> tuple[Weights, Weights, Weights]:
     return direct, hidden, weights[:, s * (OUTPUTS + HIDDEN) :]
 
 
-def widen(weights: Weights) -> Weights:
-    """Brains of 22 senses given the needs' senses with zero weights: they steer exactly
-    as before until thirst is felt, and then only as far as evolution teaches them."""
-    if senses_of(weights) == NEEDS_SENSE_COUNT:
+def fit_senses(weights: Weights, target: int) -> Weights:
+    """Brains of any width made ``target`` senses wide: the senses they have keep their
+    weights, new ones start at zero (they steer exactly as before until the new sense is
+    felt), and senses cut off are dropped."""
+    have = senses_of(weights)
+    if have == target:
         return weights
     n = weights.shape[0]
-    direct, hidden, rest = _blocks(weights, SENSE_COUNT)
-    wide_direct = np.zeros((n, OUTPUTS, NEEDS_SENSE_COUNT), dtype=np.float32)
-    wide_hidden = np.zeros((n, HIDDEN, NEEDS_SENSE_COUNT), dtype=np.float32)
-    wide_direct[:, :, :SENSE_COUNT] = direct
-    wide_hidden[:, :, :SENSE_COUNT] = hidden
-    parts = (wide_direct.reshape(n, -1), wide_hidden.reshape(n, -1), rest)
+    direct, hidden, rest = _blocks(weights, have)
+    keep = min(have, target)
+    new_direct = np.zeros((n, OUTPUTS, target), dtype=np.float32)
+    new_hidden = np.zeros((n, HIDDEN, target), dtype=np.float32)
+    new_direct[:, :, :keep] = direct[:, :, :keep]
+    new_hidden[:, :, :keep] = hidden[:, :, :keep]
+    parts = (new_direct.reshape(n, -1), new_hidden.reshape(n, -1), rest)
     return np.concatenate(parts, axis=1).astype(np.float32)
+
+
+def widen(weights: Weights) -> Weights:
+    """Brains of 22 senses given the needs' senses with zero weights: they steer exactly
+    as before until thirst is felt, and then only as far as evolution teaches them. Brains
+    that already have them (or the ground's too) are left as they are."""
+    if senses_of(weights) >= NEEDS_SENSE_COUNT:
+        return weights
+    return fit_senses(weights, NEEDS_SENSE_COUNT)
 
 
 def narrow(weights: Weights) -> Weights:
     """Brains with the needs' senses without them (a world loaded with the needs off)."""
-    if senses_of(weights) == SENSE_COUNT:
-        return weights
-    n = weights.shape[0]
-    direct, hidden, rest = _blocks(weights, NEEDS_SENSE_COUNT)
-    parts = (
-        direct[:, :, :SENSE_COUNT].reshape(n, -1),
-        hidden[:, :, :SENSE_COUNT].reshape(n, -1),
-        rest,
-    )
-    return np.concatenate(parts, axis=1).astype(np.float32)
+    return fit_senses(weights, SENSE_COUNT)

@@ -801,6 +801,8 @@ class NeedsConfig:
     climb_aquatic: float = 0.5
     bulk_floor: float = 0.3
     bulk_size: float = 1.4
+    instinct_terrain: float = 2.0
+    terrain_sense_gain: float = 3.0
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -855,6 +857,8 @@ class NeedsConfig:
                     "bulk_floor", "bulk_size"):  # fmt: skip
             check(getattr(self, key) >= 0, f"{key} must not be negative")
         check(0 <= self.climb_limbs < 1, "climb_limbs must be in [0, 1)")
+        check(self.instinct_terrain >= 0, "instinct_terrain must not be negative")
+        check(self.terrain_sense_gain > 0, "terrain_sense_gain must be positive")
 
 
 @dataclass(frozen=True)

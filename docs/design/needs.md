@@ -494,7 +494,35 @@ learned to go to water. Costs on by default `slope_cost 1.5`, `forest_cost 1.0` 
 heavy (starvation rises in two seeds of three); they were not retuned, because tuning a cost the
 brain cannot respond to would only hide that.
 
-**Next (not done):** the brain's terrain senses (the gradient of the slope and of the forest
-density within the sense range, as `LAND_X/Y` and `WATER_X/Y`), which widens the brain again (as
-`brain.widen` did for the water), then a retune and the same N9 measure. The `ZOCCOLO`-like gene
-the owner's idea hints at is held back until the senses show whether the body alone is enough.
+**Step 2 (2026-11-12): the brain's terrain senses.** Built: four senses (the way the slope and the
+forest density rise: `SLOPE_X/Y`, `FOREST_X/Y`), the brain 29 senses wide with the cost on (22
+without the needs, 25 with them; `brain.fit_senses`, old saves read as zero weights), and a founder
+instinct to keep off the ground that costs its body most (`instinct_terrain` × the body's climb
+or bulk). 15 tests. It also found and fixed a bug of step 5: a save with nobody in it (a world
+that has just ended) did not load with the needs on.
+
+Measured the same way (2 sim-years × 3 seeds; (population, predators, species alive) at the end,
+then N9 = species ≥ 0.3 from the island on slope or forest, N1 = median straightness):
+
+| Run | Costs (slope/forest) | Instinct | End (pop, predators) per seed | N9 | N1 |
+|---|---|---|---|---|---|
+| no cost | – | – | (180, 29) (197, 32) (203, 30) | 0 · 0 · 1 | 0.14 · 0.12 · 0.23 |
+| senses, strong | 1.5 / 1.0 | 2.0 | (0, 0) (174, 0) (179, 7); seed 0 **extinct** | – · 0 · 7 | – · 0.09 · 0.09 |
+| senses, mild costs | 0.6 / 0.4 | 2.0 | (66, 0) (172, 0) (197, 28) | 2 · 0 · 5 | 0.08 · 0.09 · 0.07 |
+| A: mild, weak instinct | 0.6 / 0.4 | 0.5 | (189, 27) (200, 31) (206, 31) | 0 · 0 · 1 | 0.14 · 0.11 · 0.17 |
+| B: full, weak instinct | 1.5 / 1.0 | 0.5 | (191, 26) (189, 28) (208, 31) | 0 · 0 · 0 | 0.12 · 0.12 · 0.16 |
+
+**Reading.** A strong instinct makes niches (7 species in one world at ≥ 0.3) but at the price of the
+ecology: hunters, who have to go where the prey is, are shut out of the dear ground and die out, and
+a world went extinct. A weak instinct keeps the ecology and makes no niches. N9 fails everywhere
+(it needs `>= 3` species in `>= 80%` of seeds), N1 does not improve, and N5 is broken by the strong
+setting. Avoiding dear ground is a knife-edge, and the cost alone is the wrong lever: it only
+*punishes*. The owner's picture had a reason to go to the mountains (fewer rivals) and to the water
+(prey), which the cost does not give.
+
+**Next (not done), a reason to be somewhere:** make the ground matter to the hunt. The kill chance
+(`creature.kill_chance`) would fall for prey standing where the hunter's terrain effort is higher
+than its own (a small climber on a slope, a small body in a forest is hard to catch), and rise for
+prey at a pool. Then a mountain is a refuge from hunters, a forest from big ones, and a pool a
+hunting ground; each is a niche with a benefit, not only a tax. The `terrain_cost` code stays (off
+by default); the strong instinct should not become a default.

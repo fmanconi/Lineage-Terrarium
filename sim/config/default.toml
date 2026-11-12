@@ -1094,6 +1094,12 @@ climb_limbs = 0.8
 # How much a forest hinders a body: bulk = bulk_floor + bulk_size × SIZE. Small bodies slip through.
 bulk_floor = 0.3
 bulk_size = 1.4
+# With the cost on, brains also feel the way the slope and the forest rise (four senses). A
+# founder arrives keeping off the ground that costs its body most: its direct weight on those
+# senses is -instinct_terrain × climb (slope) and × bulk (forest). The senses are the field's
+# difference a few cells either side times terrain_sense_gain, squashed into (-1, 1).
+instinct_terrain = 2.0
+terrain_sense_gain = 3.0
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

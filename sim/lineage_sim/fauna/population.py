@@ -195,7 +195,7 @@ class Fauna:
         # The genome is GENE_COUNT genes wide, NEEDS_GENE_COUNT with the needs on (step 4).
         self._gene_count = gn.gene_count(self._needs is not None)
         self._genes = np.zeros((0, self._gene_count), dtype=np.float32)
-        brain_width = brain.WEIGHT_COUNT if self._needs is None else brain.NEEDS_WEIGHT_COUNT
+        brain_width = brain.weight_count(brain.sense_count(self._needs))
         self._weights = np.zeros((0, brain_width), dtype=np.float32)
         self._slots = np.zeros(0, dtype=np.uint16)
         self._ids = np.zeros(0, dtype=np.int64)
@@ -634,10 +634,19 @@ class Fauna:
         # Brains have the needs' senses only in a world with the needs on (brain.widen): a
         # save written with them on has its water too; one written with them off gets the
         # senses with zero weights.
-        width = brain.NEEDS_WEIGHT_COUNT if "water" in tree else brain.WEIGHT_COUNT
-        weights = np.array(tree["weights"], dtype=np.float32).reshape(-1, width)
-        on = self._needs is not None
-        self._weights = brain.widen(weights) if on else brain.narrow(weights)
+        raw = np.array(tree["weights"], dtype=np.float32)
+        count = len(tree["ids"])
+        # The brains' width is whatever the save has (22, 25 or 29 senses); then this world's.
+        width = raw.size // count if count else brain.weight_count(brain.SENSE_COUNT)
+        weights = raw.reshape(-1, width)
+        if count:
+            weights = brain.fit_senses(weights, brain.senses_of(weights))
+        want = brain.sense_count(self._needs)
+        self._weights = (
+            brain.fit_senses(weights, want)
+            if count
+            else np.zeros((0, brain.weight_count(want)), dtype=np.float32)
+        )
         self._slots = np.array(tree["slots"], dtype=np.uint16)
         self._ids = np.array(tree["ids"], dtype=np.int64)
         self._origin = np.array(tree["origin"], dtype=np.int32)
@@ -682,8 +691,9 @@ class Fauna:
         memory = np.full((n, slots, 2), np.nan, dtype=np.float32)
         age = np.zeros((n, slots), dtype=np.float32)
         saved = tree.get("memory") if needs is not None else None
-        if saved is not None:
-            # As many slots as this world's, the saved ones kept in order.
+        if saved is not None and n > 0:
+            # As many slots as this world's, the saved ones kept in order (an empty world, one
+            # that has just ended, has nothing to keep: its arrays have no shape to read).
             old = np.array(saved, dtype=np.float32).reshape(n, -1, 2)
             old_age = np.array(tree["memory_age"], dtype=np.float32).reshape(n, -1)
             k = min(slots, old.shape[1])
@@ -948,8 +958,12 @@ class Fauna:
         dx, dy, far = self._to_water()
         seen = (far <= self._water_range()) & (far > 1e-3)
         pull = np.where(seen, urgency / np.maximum(far, 1e-3), 0.0).astype(np.float32)
-        extra = np.zeros((self.count, brain.NEEDS_SENSE_COUNT - brain.SENSE_COUNT), np.float32)
+        extra = np.zeros(
+            (self.count, brain.sense_count(needs) - brain.SENSE_COUNT), dtype=np.float32
+        )
         wide = np.concatenate([senses, extra], axis=1)
+        if needs.terrain_cost:
+            self._sense_ground(wide)
         wide[:, brain.Sense.WATER] = share
         wide[:, brain.Sense.WATER_X] = dx * pull
         wide[:, brain.Sense.WATER_Y] = dy * pull
@@ -975,6 +989,23 @@ class Fauna:
         smells = np.array(_FOOD_SMELLS, dtype=np.intp)
         wide[np.ix_(np.flatnonzero(self._resting), smells)] = 0.0
         return wide
+
+    def _sense_ground(self, wide: brain.Senses) -> None:
+        """The slope's and the forest's rising direction under each creature (phase 9)."""
+        needs = self._needs
+        assert needs is not None
+        slope = np.minimum(self._terrain.slope / np.float32(needs.slope_scale), 1.0)
+        density = np.minimum(
+            self._flora.biomass / np.float32(self._flora.config.closed_canopy_biomass), 1.0
+        )
+        sx, sy, fx, fy = creature.terrain_senses(
+            slope.astype(np.float32),
+            density.astype(np.float32),
+            self._positions,
+            needs.terrain_sense_gain,
+        )
+        wide[:, brain.Sense.SLOPE_X], wide[:, brain.Sense.SLOPE_Y] = sx, sy
+        wide[:, brain.Sense.FOREST_X], wide[:, brain.Sense.FOREST_Y] = fx, fy
 
     # -- needs step 5: memory of places, groups, fights --
 
