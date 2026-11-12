@@ -191,11 +191,32 @@ def test_groups_travel_only_with_the_needs_on(world: World) -> None:
     assert len(message["groups"]) == len(message["ids"])
 
 
+def test_thirst_drinking_and_flight_travel_only_with_the_needs_on(world: World) -> None:
+    """Step 6: each one's water in sixteenths, who drank, who flees; only with the needs on."""
+    off = encode.creatures_message(world)
+    assert not {"water", "drinking", "fleeing"} & set(off)
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    on.step(86_400)
+    message = encode.creatures_message(on)
+    assert errors(message, SCHEMA) == []
+    fauna = on.fauna
+    share = fauna.water / fauna.water_capacity
+    assert message["water"] == [min(int(s * 16), 15) for s in share]
+    ids = fauna.ids.tolist()
+    assert message["drinking"] == [i for i, d in zip(ids, fauna.drinking, strict=True) if d]
+    assert message["fleeing"] == [i for i, f in zip(ids, fauna.fleeing, strict=True) if f]
+    # A day by the island's water: someone drank in the last tick.
+    assert message["drinking"]
+
+
 def test_lakes_and_springs_travel_only_with_the_needs_on(world: World) -> None:
     """ADR 0026, renderer step 6: the land carries each lake cell's depth and the springs,
     only with the needs on."""
     off = encode.land_message(world)
-    assert "lakes" not in off and "springs" not in off
+    assert "lakes" not in off
+    assert "springs" not in off
     config = parse_config(CONFIG.read_text(encoding="utf-8"))
     on_config = replace(config, needs=replace(config.needs, enabled=True))
     on = World.restore(on_config, io.loads(SAVE.read_bytes()))
