@@ -790,6 +790,17 @@ class NeedsConfig:
     hardship_notable_importance: int = 3
     hardship_notable_share: float = 0.2
     hardship_gap_days: float = 7.0
+    # The cost of the ground (phase 9, needs.md): its own switch inside [needs].
+    terrain_cost: bool = False
+    slope_scale: float = 0.05
+    slope_cost: float = 1.5
+    forest_cost: float = 1.0
+    climb_size: float = 0.8
+    climb_armour: float = 0.6
+    climb_limbs: float = 0.8
+    climb_aquatic: float = 0.5
+    bulk_floor: float = 0.3
+    bulk_size: float = 1.4
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -839,6 +850,11 @@ class NeedsConfig:
         check(
             0 <= self.spring_low < self.spring_high <= 1, "need 0 <= spring_low < spring_high <= 1"
         )
+        check(self.slope_scale > 0, "slope_scale must be positive")
+        for key in ("slope_cost", "forest_cost", "climb_size", "climb_armour", "climb_aquatic",
+                    "bulk_floor", "bulk_size"):  # fmt: skip
+            check(getattr(self, key) >= 0, f"{key} must not be negative")
+        check(0 <= self.climb_limbs < 1, "climb_limbs must be in [0, 1)")
 
 
 @dataclass(frozen=True)

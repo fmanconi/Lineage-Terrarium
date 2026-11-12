@@ -453,3 +453,48 @@ chronicle's hardship count, saved only with the needs on (N0 unchanged; tested i
 Limits seen in the frames: the sim's groups are small (2–3 members, up to 4 cells apart,
 N7), so most of the island has no group to draw and a group is drawn as spread as the sim
 has it; thirst is clearer moving (panting, slowness) than in a still.
+
+## 17. The cost of the ground (2026-11-12, phase 9): built, and it does not make niches by itself
+
+The owner's idea: walking costs by terrain, and each body pays differently, so some species
+take the mountains (poor, with little competition), others the water's edge, and predators wait
+at the pools. Built under its own switch, `[needs] terrain_cost = false` by default.
+
+**As built.** `Terrain.slope` (height change per cell, derived on request like the water) and the
+forest density (biomass over the closed canopy). The step's energy cost is multiplied by
+`1 + slope_cost × slope × climb + forest_cost × density × bulk`, where `climb` and `bulk` come
+from the body with no gene of its own (`creature.terrain_effort`): size, armour and swimming make
+a slope hard, legs make it easier, a big body is hindered by a forest and a small one slips
+through. Nothing changes with it off (N0 holds: the knobs at extreme values leave the state hash
+alone). 9 tests in `sim/tests/test_needs_terrain.py`.
+
+**N9, fixed before measuring:** among species with at least 5 living, those whose mean slope or
+mean forest density over a 3-day window is at least 0.3 from the island's land average, both in
+[0, 1]; `>= 3` species in `>= 80%` of seeds. `tools/diagnose_life.py` prints it, and also the count
+at 0.15 with no verdict.
+
+**Measured** (2 sim-years × 3 seeds, office schedule, needs on; seeds 0, 1, 2; same worlds with the
+cost off and on):
+
+| | cost off | cost on |
+|---|---|---|
+| N9 (species ≥ 0.3 from the island) | 0 · 0 · 1 | 0 · 0 · 0 |
+| species at ≥ 0.15 (no verdict) | 11 · 4 · 12 | 6 · 1 · 8 |
+| species with ≥ 5 alive | 11 · 13 · 12 | 6 · 9 · 11 |
+| N3 over the world's life | 59 · 49 · 39 % | 67 · 57 · 32 % |
+| N1 (straightness) | 0.14 · 0.12 · 0.23 | 0.15 · 0.14 · 0.25 |
+| N4 (species apart in WATER_ECONOMY) | 1 · 1 · 2 | 1 · 2 · 1 |
+
+**Reading.** N9 fails, and the cost makes the island *more* alike, not less: fewer species and
+fewer with a distinct profile. The reason is in the design: a creature cannot see the cost.
+Without a sense of the slope ahead it walks wherever it walks and the dear ground simply taxes
+everyone; what sorts bodies is who dies, and that is too blunt. A niche needs a choice: the brain
+has to be able to feel slope and forest and be rewarded for avoiding the dear ground, the way it
+learned to go to water. Costs on by default `slope_cost 1.5`, `forest_cost 1.0` may also be too
+heavy (starvation rises in two seeds of three); they were not retuned, because tuning a cost the
+brain cannot respond to would only hide that.
+
+**Next (not done):** the brain's terrain senses (the gradient of the slope and of the forest
+density within the sense range, as `LAND_X/Y` and `WATER_X/Y`), which widens the brain again (as
+`brain.widen` did for the water), then a retune and the same N9 measure. The `ZOCCOLO`-like gene
+the owner's idea hints at is held back until the senses show whether the body alone is enough.

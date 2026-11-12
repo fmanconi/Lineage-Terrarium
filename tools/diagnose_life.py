@@ -174,9 +174,58 @@ def main() -> None:
         f"energy share of the living now: median {np.median(energy_now):.2f}, "
         f"p10 {np.percentile(energy_now, 10):.2f}, under 10%: {(energy_now < 0.1).mean():.0%}"
     )
+    terrain_niches(world, trail)
     if fauna.needs is not None:
         needs_genes(world, args.run / "seeds" / f"{args.seed}.npz")
         places_groups_fights(world, grouped, travel, fights)
+
+
+# N9 (phase 9, needs.md §16): a species counts with at least this many living members; its
+# profile is how far the slope and the forest density under it, over the window, are from the
+# island's land average (both in [0, 1]); N9 counts the species at least N9_APART away on either.
+N9_MIN_MEMBERS = 5
+N9_APART = 0.3
+N9_LOOSE = 0.15  # reported beside it, with no verdict
+
+
+def terrain_niches(world: World, trail: dict[int, list[tuple[float, float]]]) -> None:
+    """Where each species spends its time on the slopes and in the forest (N9)."""
+    needs = world.config.needs
+    terrain, flora = world.terrain, world.flora
+    land = terrain.land
+    slope = np.minimum(terrain.slope / np.float32(needs.slope_scale), 1.0)
+    density = np.minimum(flora.biomass / np.float32(flora.config.closed_canopy_biomass), 1.0)
+    mean_slope, mean_density = float(slope[land].mean()), float(density[land].mean())
+    labels = dict(zip(world.fauna.ids.tolist(), world.species.labels_now().tolist(), strict=True))
+    per_species: dict[int, list[tuple[float, float]]] = {}
+    for creature_id, points in trail.items():
+        kind = labels.get(creature_id, 0)
+        if kind <= 0:
+            continue
+        rows = np.clip(np.rint([y for _, y in points]).astype(int), 0, slope.shape[0] - 1)
+        columns = np.clip(np.rint([x for x, _ in points]).astype(int), 0, slope.shape[1] - 1)
+        per_species.setdefault(kind, []).append(
+            (float(slope[rows, columns].mean()), float(density[rows, columns].mean()))
+        )
+    print(f"terrain niches (N9): island land slope {mean_slope:.2f}, forest {mean_density:.2f}")
+    far = loose = counted = 0
+    for kind, rows_ in sorted(per_species.items()):
+        if len(rows_) < N9_MIN_MEMBERS:
+            continue
+        counted += 1
+        d_slope = float(np.mean([r[0] for r in rows_])) - mean_slope
+        d_density = float(np.mean([r[1] for r in rows_])) - mean_density
+        reach = max(abs(d_slope), abs(d_density))
+        far += reach >= N9_APART
+        loose += reach >= N9_LOOSE
+        name = world.species.record(int(kind)).name
+        print(
+            f"  species {name}: {len(rows_)} alive, slope {d_slope:+.2f}, forest {d_density:+.2f}"
+        )
+    print(
+        f"N9: {far} species >= {N9_APART} from the island on slope or forest "
+        f"({loose} at >= {N9_LOOSE}; of {counted} with >= {N9_MIN_MEMBERS} alive)"
+    )
 
 
 # A species counts for N4 with at least this many living members (a stray is no strategy).

@@ -1074,6 +1074,26 @@ hardship_importance = 2
 hardship_notable_importance = 3
 hardship_notable_share = 0.2
 hardship_gap_days = 7.0
+# The cost of the ground (phase 9, docs/design/needs.md §16). Off by default; with it on,
+# the energy a step costs is multiplied by how hard the ground is for that body:
+#   1 + slope_cost × slope × climb + forest_cost × density × bulk
+terrain_cost = false
+# Slope is the height change per cell (height units); this much is a full slope (1.0). The
+# steepest 1% of an island's land is about 0.05.
+slope_scale = 0.05
+# Extra cost of a step on a full slope, and in a full forest (closed canopy), at climb = bulk = 1.
+slope_cost = 1.5
+forest_cost = 1.0
+# How hard a slope is for a body: climb = (0.4 + climb_size × SIZE + climb_armour × ARMOUR)
+# × (1 + climb_aquatic × AQUATIC) × (1 − climb_limbs × LIMBS). Big, armoured and swimming
+# bodies climb badly; legs help.
+climb_size = 0.8
+climb_armour = 0.6
+climb_aquatic = 0.5
+climb_limbs = 0.8
+# How much a forest hinders a body: bulk = bulk_floor + bulk_size × SIZE. Small bodies slip through.
+bulk_floor = 0.3
+bulk_size = 1.4
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).
