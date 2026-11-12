@@ -1,6 +1,7 @@
 <!doctype html>
 <!--
-  Lineage's launcher (server/lineage_server/launcher.py): worlds, pace, mods, Launch.
+  Lineage's launcher (server/lineage_server/launcher.py): games (a world with its pace and mods),
+  Continue, Launch.
   In a pywebview window it calls Python through window.pywebview.api; opened in a browser
   (no pywebview) it calls the same methods over HTTP with the token in its URL.
   Self-contained: no fonts, images or scripts from elsewhere, so it opens offline.
@@ -301,6 +302,87 @@
         margin: -4px 0 0;
         font-size: 12px;
       }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: -2px 0 10px;
+      }
+      button.small {
+        font: inherit;
+        font-size: 13px;
+        padding: 6px 12px;
+        color: var(--parchment);
+        background: #2b1810;
+        border: var(--px) solid var(--wood);
+        cursor: pointer;
+      }
+      button.small:hover:not(:disabled) {
+        border-color: var(--gold);
+      }
+      button.small:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button.small.danger:hover:not(:disabled) {
+        border-color: var(--ember);
+        color: var(--ember);
+      }
+      .newgame {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin: 0 0 10px;
+      }
+      .newgame[hidden] {
+        display: none;
+      }
+      .newgame input {
+        flex: 1;
+        min-width: 180px;
+        font: inherit;
+        padding: 6px 8px;
+        color: var(--parchment);
+        background: #2b1810;
+        border: var(--px) solid var(--wood);
+        user-select: text;
+      }
+      .newgame .hint {
+        flex-basis: 100%;
+        margin: 0;
+      }
+      .modes.off {
+        opacity: 0.5;
+      }
+      h3 {
+        margin: 6px 0 0;
+        font-size: 12px;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      #continue {
+        font: bold 18px "Courier New", monospace;
+        letter-spacing: 4px;
+        padding: 12px 22px;
+        color: var(--parchment);
+        background: var(--leaf-dark);
+        border: none;
+        cursor: pointer;
+        box-shadow:
+          0 calc(-1 * var(--px)) 0 0 #214a28 inset,
+          0 var(--px) 0 0 #7bbf68 inset,
+          0 0 0 var(--px) var(--bark);
+      }
+      #continue:hover:not(:disabled) {
+        background: var(--leaf);
+      }
+      #continue:disabled {
+        background: var(--muted);
+        cursor: default;
+        opacity: 0.6;
+      }
     </style>
   </head>
   <body>
@@ -308,14 +390,32 @@
       <canvas id="island" width="32" height="16" aria-hidden="true"></canvas>
       <div>
         <h1>LINEAGE</h1>
-        <p>An island that evolves on its own. Pick a world, its time, and go.</p>
+        <p>
+          Each game is its own island, with its own pace and mods. Pick one and press
+          <b>LAUNCH</b>, or <b>CONTINUE</b> to reopen the one you played last.
+        </p>
       </div>
     </header>
 
     <main>
-      <section class="panel column" aria-labelledby="worlds-title">
-        <h2 id="worlds-title">Worlds</h2>
-        <div class="list" id="worlds"><p class="empty">Looking for worlds…</p></div>
+      <section
+        class="panel column"
+        style="grid-template-rows: auto auto auto 1fr"
+        aria-labelledby="worlds-title"
+      >
+        <h2 id="worlds-title">Games</h2>
+        <div class="actions">
+          <button class="small" type="button" id="new-game">+ New game</button>
+          <button class="small" type="button" id="copy-game" disabled>Copy</button>
+          <button class="small danger" type="button" id="delete-game" disabled>Delete</button>
+        </div>
+        <form id="new-form" class="newgame" hidden>
+          <input id="new-name" maxlength="64" autocomplete="off" placeholder="name: letters, digits, - _ ." />
+          <button class="small" type="submit" id="new-ok">Create</button>
+          <button class="small" type="button" id="new-cancel">Cancel</button>
+          <p class="hint" id="new-hint">A new game starts on the 400-year-old island.</p>
+        </form>
+        <div class="list" id="worlds"><p class="empty">Looking for games…</p></div>
       </section>
       <div class="column">
         <section class="panel" aria-labelledby="mode-title">
@@ -331,7 +431,7 @@
         </section>
         <section class="panel column" style="grid-template-rows: auto auto 1fr" aria-labelledby="mods-title">
           <h2 id="mods-title">Mods</h2>
-          <p class="empty hint">On here: loaded into the scene. In the game, <b>M</b> switches it.</p>
+          <p class="empty hint" id="mods-hint">Pick a game to see its mods.</p>
           <div class="list" id="mods"><p class="empty">Looking for mods…</p></div>
         </section>
       </div>
@@ -340,6 +440,7 @@
     <footer>
       <label class="check"><input type="checkbox" id="fullscreen" /> Full screen</label>
       <span id="status"></span>
+      <button id="continue" type="button" disabled>CONTINUE</button>
       <button id="launch" disabled>LAUNCH</button>
     </footer>
 
@@ -349,7 +450,7 @@
         fast: "Faster than life, its own days",
         realtime: "x1, under the real sun",
       };
-      const STORE_KEY = "lineage_launcher_v1";
+      const STORE_KEY = "lineage_launcher_v2";
       const saved = (() => {
         try {
           return JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
@@ -357,15 +458,15 @@
           return {};
         }
       })();
-      const state = {
-        world: saved.world ?? null,
-        mode: saved.mode ?? "fast",
-        speed: saved.speed ?? 90,
-        dayMinutes: saved.dayMinutes ?? 60,
-      };
+      // `selected` is a game's name. Each game carries its working copy in `work`: the pace,
+      // the window and the mods the launcher has set (kept in the game's profile as you go).
+      const state = { selected: saved.selected ?? null };
+      let worlds = [];
       let modeList = [];
+      let builtinMods = [];
+      let userMods = [];
+      let lastGame = null;
       const $ = (id) => document.getElementById(id);
-      $("fullscreen").checked = saved.fullscreen === true;
 
       // The bridge: pywebview's API in its window, the launcher's HTTP API in a browser.
       const TOKEN = new URLSearchParams(location.search).get("token");
@@ -389,12 +490,9 @@
 
       function remember() {
         try {
-          localStorage.setItem(
-            STORE_KEY,
-            JSON.stringify({ ...state, fullscreen: $("fullscreen").checked }),
-          );
+          localStorage.setItem(STORE_KEY, JSON.stringify(state));
         } catch {
-          // A webview without storage: the choices are not kept.
+          // A webview without storage: the choice is not kept.
         }
       }
       function status(text, error = false) {
@@ -412,65 +510,114 @@
         return node;
       }
       function when(iso) {
-        if (!iso) return "never saved";
+        if (!iso) return "never";
         const date = new Date(iso);
         return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
       }
       function islandDate(iso) {
-        if (!iso) return "a new island";
-        const date = new Date(iso);
-        return `island date ${date.toISOString().slice(0, 10)}`;
+        if (!iso) return "new: starts on the 400-year island";
+        return `island date ${new Date(iso).toISOString().slice(0, 10)}`;
       }
-      function updateLaunch() {
-        $("launch").disabled = state.world === null;
+      const current = () => worlds.find((w) => w.name === state.selected) ?? null;
+
+      function workOf(world) {
+        if (!world.work) {
+          const p = world.profile;
+          world.work = {
+            mode: p.mode,
+            speed: p.speed ?? 90,
+            dayMinutes: p.day_minutes ?? 60,
+            fullscreen: p.fullscreen === true,
+            // Only the switches set here travel with the profile; the rest stay as the game has them.
+            pending: { ...p.mods },
+          };
+        }
+        return world.work;
       }
 
-      function renderWorlds(worlds) {
+      // Every change to the chosen game is kept in its profile at once.
+      let saving = Promise.resolve();
+      function keep() {
+        const world = current();
+        if (!world) return;
+        const w = workOf(world);
+        const simulated = w.mode === "fast";
+        saving = saving
+          .then(() =>
+            call(
+              "save_profile",
+              world.name,
+              w.mode,
+              simulated ? w.speed : null,
+              simulated ? w.dayMinutes : null,
+              w.fullscreen,
+              w.pending,
+            ),
+          )
+          .then((result) => {
+            if (!result.ok) status(result.error, true);
+          })
+          .catch((error) => status(String(error.message ?? error), true));
+        return saving;
+      }
+
+      function updateButtons() {
+        const world = current();
+        $("launch").disabled = world === null;
+        $("copy-game").disabled = world === null;
+        $("delete-game").disabled = world === null;
+        $("continue").disabled = lastGame === null;
+        $("continue").textContent = lastGame ? "CONTINUE" : "CONTINUE";
+        $("continue").title = lastGame ? `Reopen ${lastGame}` : "No game played yet";
+        $("launch").title = world ? `Launch ${world.name}` : "Pick a game";
+      }
+
+      function renderWorlds() {
         const list = $("worlds");
         list.replaceChildren();
         if (worlds.length === 0) {
-          list.append(el("p", { class: "empty", textContent: "No worlds in data/ yet." }));
-          state.world = null;
-        } else if (!worlds.some((w) => w.name === state.world)) {
-          state.world = worlds[0].name;
+          list.append(
+            el("p", { class: "empty", textContent: "No games yet. Press “+ New game”." }),
+          );
+          state.selected = null;
+        } else if (!current()) {
+          state.selected = (lastGame && worlds.some((w) => w.name === lastGame) ? lastGame : worlds[0].name);
         }
         for (const world of worlds) {
           const creatures =
-            world.creatures === null ? "?" : `${world.creatures.toLocaleString()} 🐾`;
+            world.creatures === null ? "new" : `${world.creatures.toLocaleString()} 🐾`;
           const ended = world.ended_worlds ? ` · ${world.ended_worlds} ended` : "";
+          const played = world.profile.last_played ? `played ${when(world.profile.last_played)}` : "not played yet";
           const row = el(
             "button",
-            { class: "row", type: "button", "aria-pressed": String(world.name === state.world) },
+            { class: "row", type: "button", "aria-pressed": String(world.name === state.selected) },
             el("span", { class: "name", textContent: world.name }),
             el("span", { class: "badge", textContent: creatures }),
             el("span", {
               class: "meta",
-              textContent: `${islandDate(world.island_time)} · saved ${when(world.saved_at)}${ended}`,
+              textContent: `${islandDate(world.island_time)} · ${played}${ended}`,
             }),
           );
           row.addEventListener("click", () => {
-            state.world = world.name;
+            state.selected = world.name;
             remember();
-            for (const other of list.children) other.setAttribute("aria-pressed", "false");
-            row.setAttribute("aria-pressed", "true");
-            updateLaunch();
+            renderAll();
           });
           list.append(row);
         }
-        updateLaunch();
       }
 
-      function chips(box, values, current, text, pick) {
+      function chips(box, values, currentValue, text, pick) {
         box.replaceChildren();
         for (const value of values) {
           const chip = el(
             "button",
-            { class: "chip", type: "button", "aria-pressed": String(value === current) },
+            { class: "chip", type: "button", "aria-pressed": String(value === currentValue) },
             text(value),
           );
           chip.addEventListener("click", () => {
             pick(value);
-            remember();
+            keep();
             renderPace();
           });
           box.append(chip);
@@ -479,46 +626,62 @@
 
       // The simulated mode's speed and day length; a note on what they mean in real time.
       function renderPace() {
-        const mode = modeList.find((m) => m.id === state.mode);
+        const world = current();
+        const panelOff = world === null;
+        $("modes").classList.toggle("off", panelOff);
+        $("mode-title").textContent = world ? `Time · ${world.name}` : "Time";
+        if (panelOff) {
+          $("pace-options").hidden = true;
+          $("pace-note").textContent = "Pick a game.";
+          return;
+        }
+        const w = workOf(world);
+        const mode = modeList.find((m) => m.id === w.mode);
         const options = mode?.speeds?.length > 0;
         $("pace-options").hidden = !options;
         if (!options) {
-          $("pace-note").textContent = "1 real day = 1 island day. Dawn and dusk follow the sky over Pisa.";
+          $("pace-note").textContent =
+            "1 real day = 1 island day. Dawn and dusk follow the sky over Pisa.";
           return;
         }
-        if (!mode.speeds.includes(state.speed)) state.speed = mode.time_scale;
-        if (!mode.day_minutes.includes(state.dayMinutes)) state.dayMinutes = mode.default_day_minutes;
-        chips($("speeds"), mode.speeds, state.speed, (s) => `x${s}`, (s) => (state.speed = s));
+        if (!mode.speeds.includes(w.speed)) w.speed = mode.time_scale;
+        if (!mode.day_minutes.includes(w.dayMinutes)) w.dayMinutes = mode.default_day_minutes;
+        chips($("speeds"), mode.speeds, w.speed, (s) => `x${s}`, (s) => (w.speed = s));
         chips(
           $("days"),
           mode.day_minutes,
-          state.dayMinutes,
+          w.dayMinutes,
           (m) => (m < 60 ? `${m} min` : `${m / 60} h`),
-          (m) => (state.dayMinutes = m),
+          (m) => (w.dayMinutes = m),
         );
-        const days = state.speed / 24;
+        const days = w.speed / 24;
         const perHour = days >= 10 ? Math.round(days) : days.toFixed(days < 1 ? 2 : 1);
         $("pace-note").textContent =
-          `1 real hour = ${perHour} island days of life. Sun up and down: ~${state.dayMinutes} min.`;
+          `1 real hour = ${perHour} island days of life. Sun up and down: ~${w.dayMinutes} min.`;
       }
 
-      function renderModes(modes) {
-        modeList = modes;
+      function renderModes() {
         const box = $("modes");
         box.replaceChildren();
-        if (!modes.some((m) => m.id === state.mode)) state.mode = modes[0]?.id ?? "fast";
-        for (const mode of modes) {
+        const world = current();
+        const w = world ? workOf(world) : null;
+        for (const mode of modeList) {
           const button = el(
             "button",
-            { class: "mode", type: "button", "aria-pressed": String(mode.id === state.mode) },
+            {
+              class: "mode",
+              type: "button",
+              "aria-pressed": String(w !== null && mode.id === w.mode),
+            },
             mode.label,
             el("small", { textContent: MODE_NOTES[mode.id] ?? `x${mode.time_scale}` }),
           );
           button.addEventListener("click", () => {
-            state.mode = mode.id;
-            remember();
-            for (const other of box.children) other.setAttribute("aria-pressed", "false");
-            button.setAttribute("aria-pressed", "true");
+            const target = current();
+            if (!target) return;
+            workOf(target).mode = mode.id;
+            keep();
+            renderModes();
             renderPace();
           });
           box.append(button);
@@ -526,66 +689,171 @@
         renderPace();
       }
 
-      function renderMods(mods) {
+      function toggleRow(name, version, description, on, onClick, extra) {
+        const row = el(
+          "button",
+          { class: "row mod", type: "button", "aria-pressed": String(on) },
+          el("span", { class: "name", textContent: `${name} ${version ?? ""}`.trim() }),
+          extra ?? el("span", { class: "toggle" }),
+          el("span", { class: "desc", textContent: description ?? "" }),
+        );
+        if (onClick) row.addEventListener("click", () => onClick(row));
+        return row;
+      }
+
+      function renderMods() {
         const list = $("mods");
         list.replaceChildren();
-        if (mods.length === 0) {
-          list.append(el("p", { class: "empty", textContent: "No user mods in mods/." }));
-        }
-        for (const mod of mods) {
-          const client = mod.kind === "client";
-          const row = el(
-            "button",
-            {
-              class: "row mod",
-              type: "button",
-              "aria-pressed": String(client && mod.enabled),
-              "aria-disabled": String(!client),
-              title: client ? "Load this mod into the scene" : "Simulation mods are listed only",
-            },
-            el("span", { class: "name", textContent: `${mod.name ?? mod.id} ${mod.version ?? ""}` }),
-            client ? el("span", { class: "toggle" }) : el("span", { class: "badge", textContent: "sim" }),
-            el("span", { class: "desc", textContent: mod.description ?? "" }),
-          );
-          if (client) {
-            row.addEventListener("click", async () => {
-              const next = row.getAttribute("aria-pressed") !== "true";
-              try {
-                const result = await call("set_mod_enabled", mod.id, next);
-                if (!result.ok) throw new Error(result.error);
-                row.setAttribute("aria-pressed", String(result.enabled));
-                status(`${mod.name ?? mod.id} ${result.enabled ? "on" : "off"}.`);
-              } catch (error) {
-                status(String(error.message ?? error), true);
-              }
-            });
+        const world = current();
+        $("mods-hint").textContent = world
+          ? `Mods of ${world.name}. In the game, M opens the same list.`
+          : "Pick a game to see its mods.";
+        if (world) {
+          const w = workOf(world);
+          for (const mod of builtinMods) {
+            const on = w.pending[mod.id] ?? world.mods[mod.id] ?? mod.default;
+            list.append(
+              toggleRow(mod.name, "", mod.description, on, (row) => {
+                const next = row.getAttribute("aria-pressed") !== "true";
+                w.pending[mod.id] = next;
+                world.mods[mod.id] = next;
+                row.setAttribute("aria-pressed", String(next));
+                keep();
+                status(`${mod.name} ${next ? "on" : "off"} for ${world.name}.`);
+              }),
+            );
           }
-          list.append(row);
+        }
+        if (userMods.length > 0) {
+          list.append(el("h3", { textContent: "User mods (every game)" }));
+        }
+        for (const mod of userMods) {
+          const client = mod.kind === "client";
+          list.append(
+            toggleRow(
+              mod.name ?? mod.id,
+              mod.version,
+              mod.description,
+              client && mod.enabled,
+              client
+                ? async (row) => {
+                    const next = row.getAttribute("aria-pressed") !== "true";
+                    try {
+                      const result = await call("set_mod_enabled", mod.id, next);
+                      if (!result.ok) throw new Error(result.error);
+                      row.setAttribute("aria-pressed", String(result.enabled));
+                      status(`${mod.name ?? mod.id} ${result.enabled ? "on" : "off"} (every game).`);
+                    } catch (error) {
+                      status(String(error.message ?? error), true);
+                    }
+                  }
+                : null,
+              client ? null : el("span", { class: "badge", textContent: "sim" }),
+            ),
+          );
         }
       }
 
-      $("fullscreen").addEventListener("change", remember);
-      $("launch").addEventListener("click", async () => {
-        if (state.world === null) return;
+      function renderAll() {
+        renderWorlds();
+        const world = current();
+        $("fullscreen").checked = world ? workOf(world).fullscreen : false;
+        renderModes();
+        renderMods();
+        updateButtons();
+      }
+
+      async function refresh() {
+        [worlds, lastGame] = await Promise.all([call("list_worlds"), call("last_game")]);
+        renderAll();
+      }
+
+      $("fullscreen").addEventListener("change", () => {
+        const world = current();
+        if (!world) return;
+        workOf(world).fullscreen = $("fullscreen").checked;
+        keep();
+      });
+
+      // New game: a name, then the pace and mods of the form below are its to change.
+      $("new-game").addEventListener("click", () => {
+        $("new-form").hidden = false;
+        $("new-name").value = "";
+        $("new-name").focus();
+      });
+      $("new-cancel").addEventListener("click", () => ($("new-form").hidden = true));
+      $("new-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const name = $("new-name").value.trim();
+        const result = await call("new_game", name, "fast", null, null, false, {});
+        if (!result.ok) return status(result.error, true);
+        $("new-form").hidden = true;
+        state.selected = name;
+        remember();
+        await refresh();
+        status(`${name} created. Set its time and mods, then LAUNCH.`);
+      });
+
+      $("copy-game").addEventListener("click", async () => {
+        const world = current();
+        if (!world) return;
+        let name = `${world.name}-copy`;
+        for (let n = 2; worlds.some((w) => w.name === name); n += 1) name = `${world.name}-copy${n}`;
+        if (name.length > 64) return status("The name would be too long.", true);
+        status(`Copying ${world.name}…`);
+        const result = await call("duplicate_game", world.name, name);
+        if (!result.ok) return status(result.error, true);
+        state.selected = name;
+        remember();
+        await refresh();
+        status(`Copied to ${name}: its newest save, its time and its mods.`);
+      });
+
+      // Delete asks twice, and only moves the folder to data/_trash/.
+      let deleteArmed = null;
+      $("delete-game").addEventListener("click", async () => {
+        const world = current();
+        if (!world) return;
+        if (deleteArmed !== world.name) {
+          deleteArmed = world.name;
+          $("delete-game").textContent = "Sure?";
+          status(`Press again to move ${world.name} to data/_trash/ (nothing is erased).`);
+          setTimeout(() => {
+            deleteArmed = null;
+            $("delete-game").textContent = "Delete";
+          }, 4000);
+          return;
+        }
+        deleteArmed = null;
+        $("delete-game").textContent = "Delete";
+        const result = await call("delete_game", world.name);
+        if (!result.ok) return status(result.error, true);
+        state.selected = null;
+        await refresh();
+        status(`${world.name} is in data/_trash/.`);
+      });
+
+      async function launch(name) {
         $("launch").disabled = true;
-        status(`Waking ${state.world}…`);
+        $("continue").disabled = true;
+        status(`Waking ${name}…`);
         try {
-          const simulated = state.mode === "fast";
-          const result = await call(
-            "launch",
-            state.world,
-            state.mode,
-            $("fullscreen").checked,
-            simulated ? state.speed : null,
-            simulated ? state.dayMinutes : null,
-          );
+          await saving;
+          const result = await call("launch", name);
           if (!result.ok) throw new Error(result.error);
           remember();
-          status(`${state.world} is waking up. This window closes on its own.`);
+          status(`${name} is waking up. This window closes on its own.`);
         } catch (error) {
           status(String(error.message ?? error), true);
-          updateLaunch();
+          updateButtons();
         }
+      }
+      $("launch").addEventListener("click", () => {
+        const world = current();
+        if (world) launch(world.name);
+      });
+      $("continue").addEventListener("click", () => {
+        if (lastGame) launch(lastGame);
       });
 
       // A little island in the header, a new one each time: noise, a falloff, four colours.
@@ -617,11 +885,12 @@
         }
       })();
 
-      Promise.all([call("list_worlds"), call("modes"), call("list_mods")])
-        .then(([worlds, modes, mods]) => {
-          renderWorlds(worlds);
-          renderModes(modes);
-          renderMods(mods);
+      Promise.all([call("modes"), call("builtin_mods"), call("list_mods")])
+        .then(([modes, builtin, mods]) => {
+          modeList = modes;
+          builtinMods = builtin;
+          userMods = mods;
+          return refresh();
         })
         .catch((error) => status(`The launcher could not start: ${error.message ?? error}`, true));
     </script>

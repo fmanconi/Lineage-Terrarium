@@ -140,7 +140,8 @@ lineage/
 │                             #   settings.py (S1); later api.py, notify.py, journal.py;
 │                             #   protocol/ (schema.json: the wire format; encode.py);
 │                             #   desktop.py (the desktop app), launcher.py and
-│                             #   assets/launcher.html (its launcher: world, pace, mods)
+│                             #   assets/launcher.html (its launcher: games, pace, mods), games.py
+│                             #   (a game = a world's folder + profile.json + prefs.json)
 ├── device/                   # Python package `lineage_device` — the ONLY code touching GPIO
 │   └── lineage_device/       # interface.py (what the server gets, S1), fake.py (S1's minimal
 │                             #   fake; S2 completes it), presence.py, button.py, led.py,
@@ -257,9 +258,13 @@ Do not create directories outside this layout without updating this file.
     `sim/config/terrarium.toml` (the real solar cycle) and Chromium in kiosk mode
     (`docs/terrarium-kiosk.md`, ADR 0025); `Lineage-Terrarium.cmd` opens the desktop app on
     Windows
-  - `uv run python -m lineage_server.launcher [--browser]` — the desktop app's launcher: a
-    world under `data/`, the pace (fast-life x90 or real time x1), the user mods of `mods/`
-    on or off, then Launch; a pywebview window, or the browser without pywebview
+  - `uv run python -m lineage_server.launcher [--browser]` — the desktop app's launcher: the
+    games (a folder of `data/`: its world, and in `profile.json` its pace, window and the
+    built-in mods that start on, its own `prefs.json` passed to the app as `--prefs`), New,
+    Copy, Delete (to `data/_trash/`, never erased), Continue (the last played) or Launch; the
+    user mods of `mods/` stay on or off for every game; a pywebview window, or the browser
+    without pywebview (the built-in mods it can list are `renderer/src/mods/builtin-manifest.json`,
+    kept equal to the mods by `tests/mods/manifest.test.ts`)
     (`Lineage-Launcher.cmd` on Windows, `deploy/terrarium-launcher.sh` on Linux)
   - `deploy/s1-board.sh setup|start|status|stop lineage@<board>` — the server and the kiosk
     on the board (procedure in `deploy/README.md`), then `uv run python -m
