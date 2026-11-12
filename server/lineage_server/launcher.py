@@ -3,7 +3,9 @@
 A small pixel-art window (``assets/launcher.html``) to pick a world under ``data/``, how its
 time runs (live: x1 under the real sun; simulated: a speed from x10 to x360 and a day and
 night of 20 minutes to 2 hours of wall clock), which user mods are on (``mods/``,
-``mods/README.md``) and whether to open full screen; its Launch button starts the game
+``mods/README.md``), whether the creatures have needs (hunger and thirst, groups, fights:
+``profile.json`` ``needs``, docs/design/needs.md §18) and whether to open full screen; its
+Launch button starts the game
 (``lineage_server.desktop``) as a process of its own and closes the launcher.
 
 The window is a ``pywebview`` one, the page calling Python through ``window.pywebview.api``
@@ -28,6 +30,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -54,6 +57,8 @@ WINDOW_TITLE = "Lineage — Launcher"
 WORLD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 # A world with no save yet is bootstrapped by the desktop app from the 400-year island.
 NEW_WORLD_YEARS_AHEAD = 400
+# Added to the game window's title when its creatures have needs.
+NEEDS_TITLE = " · needs on"
 
 
 @dataclass(frozen=True)
@@ -188,9 +193,11 @@ class LauncherApi:
         day_minutes: float | None,
         fullscreen: bool,
         mods: dict[str, bool],
+        needs: bool | None = None,
     ) -> dict[str, Any]:
-        """Keep how a game is played: pace, window and which built-in mods are on."""
-        problem = self._check_game(name, mode, speed, day_minutes, mods)
+        """Keep how a game is played: pace, window, which built-in mods are on and whether
+        its creatures have needs (None: as the profile has it)."""
+        problem = self._check_game(name, mode, speed, day_minutes, mods, needs)
         if problem is not None:
             return {"ok": False, "error": problem}
         folder = self._data / name
@@ -202,6 +209,8 @@ class LauncherApi:
             fullscreen=bool(fullscreen),
             mods=mods,
         )
+        if needs is not None:
+            profile["needs"] = needs
         profile["created"] = profile["created"] or games.now()
         games.write_profile(folder, profile)
         return {"ok": True, "name": name}
@@ -214,13 +223,16 @@ class LauncherApi:
         day_minutes: float | None = None,
         fullscreen: bool = False,
         mods: dict[str, bool] | None = None,
+        needs: bool = False,
     ) -> dict[str, Any]:
-        """Make a new game. It starts on the 400-year island the first time it is played."""
+        """Make a new game. Without the needs it starts on the 400-year island the first time
+        it is played; with them an island is evolved for it under the needs (desktop.py,
+        ``bootstrap_fast_world``)."""
         if not isinstance(name, str) or not WORLD_NAME.fullmatch(name):
             return {"ok": False, "error": "a name needs letters, digits, - _ . (no spaces)"}
         if (self._data / name).exists():
             return {"ok": False, "error": f"there is already a game called {name!r}"}
-        return self.save_profile(name, mode, speed, day_minutes, fullscreen, mods or {})
+        return self.save_profile(name, mode, speed, day_minutes, fullscreen, mods or {}, needs)
 
     def duplicate_game(self, source: str, name: str) -> dict[str, Any]:
         """Copy a game under another name: its newest save, profile and preferences."""
@@ -250,9 +262,12 @@ class LauncherApi:
         speed: float | None,
         day_minutes: float | None,
         mods: dict[str, bool],
+        needs: bool | None = None,
     ) -> str | None:
         if not isinstance(name, str) or not WORLD_NAME.fullmatch(name):
             return f"not a game name: {name!r}"
+        if needs is not None and not isinstance(needs, bool):
+            return f"needs must be true or false, not {needs!r}"
         if mode not in MODES:
             return f"not a mode: {mode!r}"
         if mode == "fast":
@@ -314,10 +329,13 @@ class LauncherApi:
         speed: float | None = None,
         day_minutes: float | None = None,
         prefs: Path | None = None,
+        config: Path | None = None,
+        needs: bool = False,
     ) -> list[str]:
         """The desktop app's command line for a world, a pace and a window. ``speed`` and
         ``day_minutes`` apply to the simulated mode only (None: its defaults). ``prefs`` is
-        the game's own preferences file."""
+        the game's own preferences file; ``config`` replaces the mode's config (the game's
+        own, written with the needs on); ``needs`` says so in the window's title."""
         if not isinstance(world_name, str) or not WORLD_NAME.fullmatch(world_name):
             raise ValueError(f"not a world name: {world_name!r}")
         if mode not in MODES:
@@ -342,7 +360,7 @@ class LauncherApi:
             "--data",
             str(folder),
             "--config",
-            str(chosen.config),
+            str(chosen.config if config is None else config),
             "--time-scale",
             repr(time_scale),
             *pace,
@@ -351,7 +369,7 @@ class LauncherApi:
             "--mods",
             str(self._mods),
             "--title",
-            f"Lineage: {world_name}",
+            f"Lineage: {world_name}" + (NEEDS_TITLE if needs else ""),
         ]
         if prefs is not None:
             command += ["--prefs", str(prefs)]
@@ -383,8 +401,25 @@ class LauncherApi:
             self.command(world_name, chosen, bool(fullscreen), speed, day_minutes)
             assert folder is not None
             prefs = games.prepare_prefs(folder, self._data / "desktop-prefs.json", profile["mods"])
+            needs = bool(profile["needs"])
+            config: Path | None = None
+            if needs:
+                # Written anew at each launch, so it follows default.toml as the code changes.
+                config = games.write_needs_config(
+                    folder, MODES[chosen].config, bool(profile["terrain_cost"])
+                )
+            else:
+                # A config left from a time the needs were on is not this game's any more.
+                (folder / games.NEEDS_CONFIG_FILE).unlink(missing_ok=True)
             command = self.command(
-                world_name, chosen, bool(fullscreen), speed, day_minutes, prefs=prefs
+                world_name,
+                chosen,
+                bool(fullscreen),
+                speed,
+                day_minutes,
+                prefs=prefs,
+                config=config,
+                needs=needs,
             )
             # The launcher's mod choices are in the prefs now; in play, M is the one to change them.
             profile["mods"] = {}
@@ -399,17 +434,47 @@ class LauncherApi:
         except OSError as error:
             log.exception("could not start the game")
             return {"ok": False, "error": str(error)}
-        # Close after the page has had its answer.
-        threading.Timer(0.5, self._on_launched).start()
-        return {"ok": True, "pid": pid, "world": world_name, "mode": chosen}
+        # A game with the needs and no world yet evolves its island first (a few minutes):
+        # the launcher stays open, saying so, until the island's first save is written.
+        building = needs and not self._saves(folder)
+        if building:
+            threading.Thread(
+                target=self._close_when_saved, args=(folder,), name="launcher-wait", daemon=True
+            ).start()
+        else:
+            # Close after the page has had its answer.
+            threading.Timer(0.5, self._on_launched).start()
+        return {
+            "ok": True,
+            "pid": pid,
+            "world": world_name,
+            "mode": chosen,
+            "needs": needs,
+            "building": building,
+        }
+
+    # How often, and how long at most, the launcher looks for a new island's first save.
+    BUILD_POLL_SECONDS = 2.0
+    BUILD_WAIT_SECONDS = 20 * 60.0
+
+    def _close_when_saved(self, folder: Path) -> None:
+        waited = 0.0
+        while waited < self.BUILD_WAIT_SECONDS and not self._saves(folder):
+            time.sleep(self.BUILD_POLL_SECONDS)
+            waited += self.BUILD_POLL_SECONDS
+        self._on_launched()
+
+    @staticmethod
+    def _saves(folder: Path) -> list[dt.datetime]:
+        saves_dir = folder / "saves"
+        if not saves_dir.is_dir():
+            return []
+        return [i for p in saves_dir.iterdir() if (i := save_instant(p.name)) is not None]
 
     def _years_ahead(self, folder: Path) -> int:
         """How far ahead of today the island's calendar runs: the wall clock is shifted so
         that the newest save is not in its future (the 400-year island lives in 2426)."""
-        saves_dir = folder / "saves"
-        if not saves_dir.is_dir():
-            return NEW_WORLD_YEARS_AHEAD
-        instants = [i for p in saves_dir.iterdir() if (i := save_instant(p.name)) is not None]
+        instants = self._saves(folder)
         if not instants:
             return NEW_WORLD_YEARS_AHEAD
         return max(0, max(instants).year - self._today().year)
