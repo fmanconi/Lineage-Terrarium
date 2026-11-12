@@ -9,6 +9,12 @@ import type { Mod, ModMetadata } from "../types";
 
 let christmasActive = false;
 
+/** The holidays, for a mod that has never been switched by hand: 1 December to 10 January. */
+export function isHolidaySeason(date: Date): boolean {
+  const month = date.getMonth();
+  return month === 11 || (month === 0 && date.getDate() <= 10);
+}
+
 /** Switch the festive drawing on or off (the mod does; tests may). */
 export function setChristmasActive(active: boolean): void {
   christmasActive = active;
@@ -25,7 +31,8 @@ export class ChristmasMod implements Mod {
     name: "Winter Holidays",
     version: "1.0.0",
     description: "Snowfall, lights on the trees, a star, and hats on the animals.",
-    defaultEnabled: true,
+    // Off the rest of the year: snow and hats in August look like a mistake.
+    defaultEnabled: isHolidaySeason(new Date()),
   };
 
   init(): void {
