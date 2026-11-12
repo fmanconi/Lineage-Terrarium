@@ -157,3 +157,33 @@ Decided while building it (`docs/design/renderer.md`, "The needs drawn"):
 5. **Resting is drawn as standing**: measured, the renderer's strolls round a still anchor
    (8–9 a minute) were the going round left once the sim rested its satiated; a resting
    animal strolls about once a minute.
+
+## Switching the needs on from the launcher, 2026-11-12
+
+The owner decided (2026-11-12) that the needs apply to **new games**, with no risk to the
+worlds already played. Decided while building it (`docs/design/needs.md` §18):
+
+1. **Per game, in its profile**: `profile.json` gains `needs` and `terrain_cost`, both false
+   for every game made before (and for anything that is not true or false). The launcher's
+   form ticks `needs` for a new game; `terrain_cost` is set in the file only, since alone it
+   makes no niches (§17).
+2. **A config of the game's own**: with `needs` on, the launcher writes `config.toml` in the
+   game's folder at every launch (atomically, so it never falls behind `default.toml`): the
+   mode's config (`fast_life.toml` or `terrarium.toml`, which have no `[needs]` of their
+   own) followed by `default.toml`'s `[needs]` section, comments and all, with `enabled`
+   on. It is parsed before it is written. With `needs` off the launcher passes the mode's
+   config exactly as before and drops a `config.toml` left from a time it was on.
+3. **A new island, not the 400-year one**: that island's creatures evolved without thirst
+   (zero weights on the water senses). With the needs on, `bootstrap_fast_world` builds the
+   game's own island with `deploy/bootstrap_400y.py` under the game's `[needs]`: the same
+   400 years of land and plants, then the same 570 days of creatures, from a seed drawn from
+   the folder's name, so two games are two islands. A shorter run was tried and refused:
+   120 days start in July, the island is not green enough for founders and none land.
+   If none of the build's four attempts reaches 25 creatures of two species, the best is
+   kept, not the last (one test island had been left with 15).
+4. **An old world may be switched on**, with a plain warning: its animals have no instinct
+   for water and many die of thirst before their young learn it. Nothing stops it; the
+   owner decides per game.
+5. **The launcher waits for a new island**: while it is evolved (a few minutes, the game
+   window not yet open) the launcher stays open and says so, and closes on the island's
+   first save (at most 20 minutes). The game window's title ends in "· needs on".
