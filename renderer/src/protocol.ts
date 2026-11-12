@@ -241,6 +241,18 @@ export interface CreaturesMessage {
    */
   groups?: number[];
   /**
+   * How much water each of `ids` holds, in the same order: its water over its capacity, in sixteenths (0 nearly dead of thirst, 15 full), as `energy` (needs step 6, ADR 0026). Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  water?: number[];
+  /**
+   * The creatures among `ids` that drank in the sim's last tick: at fresh water and not already full (needs step 6). Only in worlds with [needs] enabled.
+   */
+  drinking?: number[];
+  /**
+   * The creatures among `ids` fleeing a fight they lost (needs step 5: for [needs] flee_hours after it). Only in worlds with [needs] enabled.
+   */
+  fleeing?: number[];
+  /**
    * The creatures among `ids` that landed from the sea since the last creatures message (R5): founders, strangers, the ark's. Absent when none did, and from streams recorded before R5's arrivals.
    */
   landed?: number[];
