@@ -325,6 +325,31 @@ def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Val
     return effort.astype(np.float32)
 
 
+def refuge_factor(
+    needs: NeedsConfig,
+    hunter_genes: Genes,
+    prey_genes: Genes,
+    slope: Values,
+    density: Values,
+) -> Values:
+    """How much a prey's ground shields it from a hunter (<= 1, 1 = not at all): the kill chance
+    is multiplied by ``1 - refuge_strength × advantage``, the advantage being how much dearer
+    the ground at the prey's cell (its ``slope`` and forest ``density``) is for the hunter's
+    body than for the prey's. Flat bare ground, or ground that is no easier for the prey, shields
+    nothing."""
+    effort_hunter = terrain_effort(needs, hunter_genes, slope, density)
+    effort_prey = terrain_effort(needs, prey_genes, slope, density)
+    advantage = np.clip((effort_hunter - effort_prey) / effort_hunter, 0.0, 1.0)
+    return (1.0 - needs.refuge_strength * advantage).astype(np.float32)
+
+
+def dilution_factor(needs: NeedsConfig, kin: Values) -> Values:
+    """The prey's share of the risk with ``kin`` of its own kind about it (<= 1): the kill chance
+    is multiplied by ``1 - dilution_strength × min(1, kin / dilution_full)``."""
+    share = np.minimum(kin.astype(np.float32) / np.float32(needs.dilution_full), 1.0)
+    return (1.0 - needs.dilution_strength * share).astype(np.float32)
+
+
 def reach(cfg: FaunaConfig, mass: Values) -> Values:
     """How tall a plant each creature reaches, in the plants' height units (M11)."""
     return (cfg.reach_at_unit_mass * np.cbrt(mass)).astype(np.float32)

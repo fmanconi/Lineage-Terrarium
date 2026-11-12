@@ -1100,6 +1100,21 @@ bulk_size = 1.4
 # difference a few cells either side times terrain_sense_gain, squashed into (-1, 1).
 instinct_terrain = 2.0
 terrain_sense_gain = 3.0
+# Risk by ground and company (docs/design/niches-literature.md): the kill chance depends on where
+# the prey stands and who stands beside it. Off by default; with it on:
+#   x (1 - refuge_strength × advantage): advantage is how much dearer the ground is for the hunter
+#     than for the prey at the prey's cell, (effort_hunter - effort_prey) / effort_hunter in [0, 1]
+#     (the cost of the ground above): a small climber on a slope, a small body in a forest;
+#   x (1 - dilution_strength × min(1, kin / dilution_full)): kin is the prey's own kind within
+#     dilution_cells (cells), the share of the risk each member carries;
+#   x (1 + pool_bonus) on prey that is drinking (thirsty and within drinking reach of water).
+# Too large a refuge lets prey escape regulation (Crowley): watch the hunters' numbers.
+refuge = false
+refuge_strength = 0.5
+dilution_strength = 0.4
+dilution_cells = 3.0
+dilution_full = 4
+pool_bonus = 0.3
 
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).

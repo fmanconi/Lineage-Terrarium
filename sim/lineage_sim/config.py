@@ -803,6 +803,13 @@ class NeedsConfig:
     bulk_size: float = 1.4
     instinct_terrain: float = 2.0
     terrain_sense_gain: float = 3.0
+    # Risk by ground and company (docs/design/niches-literature.md): its own switch.
+    refuge: bool = False
+    refuge_strength: float = 0.5
+    dilution_strength: float = 0.4
+    dilution_cells: float = 3.0
+    dilution_full: int = 4
+    pool_bonus: float = 0.3
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -859,6 +866,11 @@ class NeedsConfig:
         check(0 <= self.climb_limbs < 1, "climb_limbs must be in [0, 1)")
         check(self.instinct_terrain >= 0, "instinct_terrain must not be negative")
         check(self.terrain_sense_gain > 0, "terrain_sense_gain must be positive")
+        check(0 <= self.refuge_strength <= 1, "refuge_strength must be in [0, 1]")
+        check(0 <= self.dilution_strength <= 1, "dilution_strength must be in [0, 1]")
+        check(self.dilution_cells > 0, "dilution_cells must be positive")
+        check(self.dilution_full >= 1, "dilution_full must be at least 1")
+        check(self.pool_bonus >= 0, "pool_bonus must not be negative")
 
 
 @dataclass(frozen=True)

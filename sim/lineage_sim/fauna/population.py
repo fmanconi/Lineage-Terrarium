@@ -1277,6 +1277,8 @@ class Fauna:
             chance = chance * (np.float32(1.0) - np.float32(cfg.cover_protection) * cover)
         if self._needs is not None and self._needs.pack_bonus > 0.0:
             chance = chance * self._pack_factor(hunters, prey[hunters], distance)
+        if self._needs is not None and self._needs.refuge:
+            chance = chance * self._risk_factor(hunters, prey[hunters], distance)
         self._energy[hunters] -= np.float32(cfg.attack_cost) * body.mass[hunters]
         for k, hunter in enumerate(hunters.tolist()):
             victim = int(prey[hunter])
@@ -1314,6 +1316,36 @@ class Fauna:
         mates[np.arange(hunters.size), hunters] = False
         helpers = np.minimum(mates.sum(axis=1), needs.pack_most).astype(np.float32)
         return (1.0 + np.float32(needs.pack_bonus) * helpers).astype(np.float32)
+
+    def _risk_factor(
+        self, hunters: NDArray[np.intp], victims: NDArray[np.intp], distance: NDArray[np.float32]
+    ) -> Values:
+        """Risk by ground and company (niches-literature.md): the ground's refuge (the hunter
+        labours more than the prey where the prey stands), the dilution among the prey's kin
+        about it, and the prey at the pool (drinking, held to the spot) easier to take."""
+        needs = self._needs
+        assert needs is not None
+        rows, columns = creature.cells_of(self._positions[victims], self._shape)
+        slope = np.minimum(self._terrain.slope[rows, columns] / np.float32(needs.slope_scale), 1.0)
+        density = np.minimum(
+            self._flora.biomass[rows, columns]
+            / np.float32(self._flora.config.closed_canopy_biomass),
+            1.0,
+        )
+        factor = creature.refuge_factor(
+            needs, self._genes[hunters], self._genes[victims], slope, density
+        )
+        kin = self._compatible[victims] & (distance[victims] <= np.float32(needs.dilution_cells))
+        kin[np.arange(victims.size), victims] = False
+        factor = factor * creature.dilution_factor(needs, kin.sum(axis=1))
+        if needs.pool_bonus > 0.0:
+            _, _, far = self._to_water()
+            share = self._water / np.maximum(self.water_capacity, 1e-9)
+            drinking = (far[victims] <= np.float32(needs.drink_cells)) & (
+                share[victims] < np.float32(needs.thirst_share)
+            )
+            factor = factor * np.where(drinking, 1.0 + needs.pool_bonus, 1.0)
+        return factor.astype(np.float32)
 
     def _fight(self, dead: NDArray[np.int8], t_ms: int) -> None:
         """Fights (needs §7, step 5): rival adults of different species, neither the other's
