@@ -144,6 +144,8 @@ export class Roster {
   /** Who drank in the sim's last tick, and who flees a lost fight (needs step 6). */
   readonly drinking = new Set<number>();
   readonly fleeing = new Set<number>();
+  /** Who rested, satiated, in the sim's last tick (needs step 6): it strolls little. */
+  readonly resting = new Set<number>();
   /** Each one's group as the sim found it (needs step 5); 0 or absent for none. */
   readonly groups = new Map<number, number>();
   /** Whether the last message said which group each is in (needs on). */
@@ -194,6 +196,8 @@ export class Roster {
     for (const id of message.drinking ?? []) this.drinking.add(id);
     this.fleeing.clear();
     for (const id of message.fleeing ?? []) this.fleeing.add(id);
+    this.resting.clear();
+    for (const id of message.resting ?? []) this.resting.add(id);
     for (const [id, steps] of message.young ?? []) {
       if (id !== undefined && steps !== undefined) this.young.set(id, steps);
     }
@@ -917,6 +921,7 @@ export class Herd {
     layer.setStrain(slot, strainOf(roster.energy.get(id), roster.water.get(id)));
     layer.setGroup(slot, roster.groups.get(id) ?? 0);
     layer.setFleeing(slot, roster.fleeing.has(id));
+    layer.setResting(slot, roster.resting.has(id));
     layer.simGroups = roster.hasGroups;
     const where = roster.where.get(id);
     if (where !== undefined) layer.anchor(slot, where.x, where.y);

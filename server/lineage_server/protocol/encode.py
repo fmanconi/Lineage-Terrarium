@@ -243,7 +243,7 @@ def creatures_message(
         if groups is not None:
             message["groups"] = [int(group) for group in np.asarray(groups)]
         # Thirst (step 6, drawn): water over capacity in sixteenths, as `energy`; who drank
-        # in the last tick; who flees a lost fight.
+        # in the last tick; who flees a lost fight; who rests, satiated (it strolls little).
         water_now = getattr(fauna, "water", None)
         water_capacity = getattr(fauna, "water_capacity", None)
         if water_now is not None and water_capacity is not None:
@@ -253,7 +253,7 @@ def creatures_message(
             message["water"] = (
                 np.clip(np.floor(share * ENERGY_STEPS), 0, ENERGY_STEPS - 1).astype(int).tolist()
             )
-        for key in ("drinking", "fleeing"):
+        for key in ("drinking", "fleeing", "resting"):
             flags = getattr(fauna, key, None)
             if flags is not None:
                 message[key] = [ident for row, ident in enumerate(ids) if bool(flags[row])]

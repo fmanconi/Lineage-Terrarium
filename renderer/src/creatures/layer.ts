@@ -876,6 +876,12 @@ export class CreatureLayer {
     if (creature !== undefined) creature.fleeing = fleeing;
   }
 
+  /** Slot `index`'s animal rests, satiated, as the sim says (needs step 6): it strolls little. */
+  setResting(index: number, rests: boolean): void {
+    const motion = this.creatures[index]?.motion;
+    if (motion !== null && motion !== undefined) motion.rests = rests;
+  }
+
   /**
    * A fight of the sim (needs step 6, `fight.ts`): the animals in slots `winners` and
    * `losers` line up face to face across (x, y), stare, trade blows, and the losers back

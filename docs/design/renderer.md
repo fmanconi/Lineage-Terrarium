@@ -1498,6 +1498,18 @@ before going where the sim has them; while the sim has them fleeing (`fleeing`, 
 killed do (`fought`) and leave remains. No sound: none of the other effects has one.
 `?film` stills can stage one with `window.__fight(winners, losers, x, y)`.
 
+**Going round** (`creatures/motion.ts`, `tests/creatures/straightness.test.ts`). Between the
+sim's places an animal walks to the new one and strolls about it within its leash. Measured
+on simulated paths: an animal the sim walks in a straight line is drawn walking straight
+(net over path ≥ 0.8 at the recordings' 1800×, under half a lap of heading); but one the sim
+keeps in one place strolled 8–9 times a minute, 63–76 cells in ten minutes inside a leash
+of one cell, standing 77–81% of the time: no circling as such (the heading's laps wander
+either way), a pacing about that never stops, which is what read as going round once the
+sim had its satiated rest. So the stream says who rests (`resting`, the sim's step 3 flag)
+and a resting animal strolls after a pause with a chance of 0.15 instead of 0.6, its pauses
+2.5 times as long: about a stroll a minute, standing over 95% of the time, a quarter of the
+path or less. The draws are the same, so without the needs nothing changes.
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is
