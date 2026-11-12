@@ -29,6 +29,7 @@ import {
   type Phenotype,
   type PhenotypeConfig,
 } from "./creatures/phenotype";
+import { strainOf } from "./creatures/needs";
 import { EGG_BROOD, NEWBORN_S } from "./creatures/nursery";
 import { DYING, Remains, type BodyView, type Cause, type Laid } from "./creatures/remains";
 import {
@@ -83,6 +84,11 @@ export interface LivingSpeciesSummary {
   torpid: number;
   grazing: number;
   feeding: number;
+  /**
+   * With the needs on (step 6): how many show thirst and hunger now, and how many of the
+   * species this page has seen die of thirst and of hunger.
+   */
+  needs?: { thirsty: number; hungry: number; diedThirst: number; diedHunger: number };
   body: number;
   mark: number;
   representativeId: number;
@@ -132,6 +138,18 @@ export class Roster {
   readonly young = new Map<number, number>();
   /** How full each is, in sixteenths (`energy` on the wire); empty from older streams. */
   readonly energy = new Map<number, number>();
+  /** How much water each holds, in sixteenths (needs step 6); empty without the needs. */
+  readonly water = new Map<number, number>();
+  /** Who drank in the sim's last tick, and who flees a lost fight (needs step 6). */
+  readonly drinking = new Set<number>();
+  readonly fleeing = new Set<number>();
+  /** Each one's group as the sim found it (needs step 5); 0 or absent for none. */
+  readonly groups = new Map<number, number>();
+
+  /** What slot `id` is doing with its mouth: eating what the sim says, else drinking. */
+  foodOf(id: number): "none" | "plants" | "meat" | "water" {
+    return this.food.get(id) ?? (this.drinking.has(id) ? "water" : "none");
+  }
 
   /** The slot of animal `id`, if it lives. */
   slotOf(id: number): number | undefined {
@@ -166,6 +184,12 @@ export class Roster {
     for (const id of message.feeding ?? []) this.food.set(id, "meat");
     this.young.clear();
     this.energy.clear();
+    this.water.clear();
+    this.groups.clear();
+    this.drinking.clear();
+    for (const id of message.drinking ?? []) this.drinking.add(id);
+    this.fleeing.clear();
+    for (const id of message.fleeing ?? []) this.fleeing.add(id);
     for (const [id, steps] of message.young ?? []) {
       if (id !== undefined && steps !== undefined) this.young.set(id, steps);
     }
@@ -176,6 +200,10 @@ export class Roster {
       this.species.set(id, message.species?.[index] ?? 0);
       const full = message.energy?.[index];
       if (full !== undefined) this.energy.set(id, full);
+      const water = message.water?.[index];
+      if (water !== undefined) this.water.set(id, water);
+      const group = message.groups?.[index];
+      if (group !== undefined && group > 0) this.groups.set(id, group);
       // An animal whose genome never came cannot be drawn (it should not happen).
       if (this.slots.has(id) || !this.genomes.has(id)) return;
       const slot = this.free.shift() ?? this.next++;
@@ -229,6 +257,8 @@ export class Herd {
   private readonly mothers = new Map<number, { mother: number; byHand: boolean }>();
   /** The slots last told to trail someone. */
   private trailing = new Set<number>();
+  /** Deaths of thirst and of hunger seen, by species (needs step 6, the field guide). */
+  private readonly deathsBy = new Map<number, { thirst: number; starved: number }>();
 
   /**
    * The scene's light of the moment (R5): the animals fall asleep as it goes and wake as
@@ -296,10 +326,23 @@ export class Herd {
   }
 
   /** Set animal `id` eating `food` by hand, in both views (debugging the look). */
-  feed(id: number, food: "none" | "plants" | "meat"): boolean {
+  feed(id: number, food: "none" | "plants" | "meat" | "water"): boolean {
     const slot = this.roster.slotOf(id);
     if (slot === undefined) return false;
     for (const layer of Object.values(this.layers)) layer.setFood(slot, food, true);
+    return true;
+  }
+
+  /**
+   * Animal `id` is this hungry and thirsty (0–1 each), whatever the stream says from now on
+   * (debugging the look, needs step 6). False if it is not alive.
+   */
+  strain(id: number, hunger: number, thirst: number): boolean {
+    const slot = this.roster.slotOf(id);
+    if (slot === undefined) return false;
+    for (const layer of Object.values(this.layers)) {
+      layer.setStrain(slot, { hunger, thirst }, true);
+    }
     return true;
   }
 
@@ -505,6 +548,7 @@ export class Herd {
       this.remains.clear();
       this.names.clear();
       this.speciesRecords.clear();
+      this.deathsBy.clear();
     }
   }
 
@@ -647,10 +691,7 @@ export class Herd {
         const layer = this.layers[name];
         layer.place(slot, seed);
         if (arriving > 0) layer.arrive(slot, arriving);
-        const where = this.roster.where.get(id);
-        if (where !== undefined) layer.anchor(slot, where.x, where.y);
-        layer.setTorpid(slot, this.roster.torpid.has(id));
-        layer.setFood(slot, this.roster.food.get(id) ?? "none");
+        this.tell(layer, slot, id);
       }
       if (only !== undefined) return;
     }
@@ -709,6 +750,13 @@ export class Herd {
       if (alive.has(id)) continue;
       const cause = causes.get(id);
       this.onGone?.(at.x, at.y, cause);
+      // Deaths of thirst and hunger, by species, for the field guide (needs step 6).
+      if (cause === "thirst" || cause === "starved") {
+        const species = this.roster.species.get(id) ?? 0;
+        const told = this.deathsBy.get(species) ?? { thirst: 0, starved: 0 };
+        told[cause] += 1;
+        this.deathsBy.set(species, told);
+      }
       const slot = this.roster.slotOf(id);
       if (slot === undefined) continue;
       const by = killers.get(id);
@@ -818,12 +866,22 @@ export class Herd {
       const slot = this.roster.slotOf(id);
       const where = this.roster.where.get(id);
       if (slot === undefined || where === undefined) continue;
-      for (const layer of layers) {
-        layer.anchor(slot, where.x, where.y);
-        layer.setTorpid(slot, this.roster.torpid.has(id));
-        layer.setFood(slot, this.roster.food.get(id) ?? "none");
-      }
+      for (const layer of layers) this.tell(layer, slot, id);
     }
+  }
+
+  /**
+   * Tell `layer` what the stream says of animal `id` in `slot`: what it eats or drinks
+   * (before where it is, so that a drinker goes to the shore), how hungry and thirsty it is
+   * (needs step 6), where the sim has it, and whether it lies torpid.
+   */
+  private tell(layer: CreatureLayer, slot: number, id: number): void {
+    const roster = this.roster;
+    layer.setFood(slot, roster.foodOf(id));
+    layer.setStrain(slot, strainOf(roster.energy.get(id), roster.water.get(id)));
+    const where = roster.where.get(id);
+    if (where !== undefined) layer.anchor(slot, where.x, where.y);
+    layer.setTorpid(slot, roster.torpid.has(id));
   }
 
   /** Each living species' name, members and colours as drawn (R5's report, tests). */
@@ -876,6 +934,8 @@ export class Herd {
       let torpid = 0;
       let grazing = 0;
       let feeding = 0;
+      let thirsty = 0;
+      let hungry = 0;
       let bestId = memberIds[0] ?? 0;
       let bestRank = -1;
       const bitCounts = new Map<number, number>();
@@ -889,6 +949,9 @@ export class Herd {
         if (isTorpid) torpid += 1;
         if (food === "plants") grazing += 1;
         if (food === "meat") feeding += 1;
+        const strain = strainOf(this.roster.energy.get(memberId), this.roster.water.get(memberId));
+        if (strain.thirst > 0) thirsty += 1;
+        if (strain.hunger > 0) hungry += 1;
 
         const rank = (isYoung ? 0 : 2) + (isTorpid ? 0 : 1);
         if (rank > bestRank) {
@@ -972,6 +1035,16 @@ export class Herd {
         torpid,
         grazing,
         feeding,
+        ...(this.roster.water.size === 0
+          ? {}
+          : {
+              needs: {
+                thirsty,
+                hungry,
+                diedThirst: this.deathsBy.get(id)?.thirst ?? 0,
+                diedHunger: this.deathsBy.get(id)?.starved ?? 0,
+              },
+            }),
         body: bodyColour,
         mark: markColour,
         representativeId: bestId,

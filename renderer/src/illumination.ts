@@ -497,6 +497,42 @@ export const ICONS = {
     "k..............",
     "...............",
   ],
+  /** A fight between two species (needs step 5): two horns crossed. */
+  horns: [
+    "...............",
+    ".kk.........kk.",
+    ".kwk.......kbk.",
+    "..kwk.....kbk..",
+    "...kwk...kbk...",
+    "....kwk.kbk....",
+    ".....kwkbk.....",
+    "......kwk......",
+    ".....kbkwk.....",
+    "....kbk.kwk....",
+    "...kBk...kSk...",
+    "..kBk.....kSk..",
+    ".kkk.......kkk.",
+    "...............",
+    "...............",
+  ],
+  /** A species dying of thirst or hunger (needs step 6): a drop with a crack, run dry. */
+  drop: [
+    ".......k.......",
+    "......kak......",
+    "......kak......",
+    ".....kaauk.....",
+    ".....kauuk.....",
+    "....kaauuuk....",
+    "...kaauukuuk...",
+    "...kauukuuuk...",
+    "..kauuuukuuuk..",
+    "..kauuukuuuUk..",
+    "..kuuuukuuuUk..",
+    "...kuuuukuUk...",
+    "....kUUUUUk....",
+    ".....kkkkk.....",
+    "...............",
+  ],
   /** Any other entry: a quill. */
   quill: [
     "...............",
@@ -547,6 +583,8 @@ export const ICON_OF_KIND: Readonly<Record<string, IconName>> = {
   dark_age: "moon",
   dawn: "sunrise",
   season: "leaf",
+  fight: "horns",
+  hardship: "drop",
 };
 
 /** The icon of an entry of a kind the renderer does not know: a quill, writing. */
