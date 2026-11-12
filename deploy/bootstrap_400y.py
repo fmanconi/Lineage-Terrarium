@@ -99,6 +99,10 @@ def build_future_world(
     evo_sched["fire"] = 7200.0
     evo_cfg = dataclasses.replace(live_cfg, schedule=evo_sched)
 
+    # If no attempt passes, the best one is kept (most creatures among those with two species
+    # or more), not the last: a needs island fell to 15 creatures on its fourth (phase 10).
+    best: World | None = None
+    best_score = (-1, -1)
     for attempt in range(4):
         t1 = time.perf_counter()
         trial_state = dataclasses.replace(continent_state, seed=seed + attempt)
@@ -128,9 +132,15 @@ def build_future_world(
             saved_path = store.save(io.dumps(final_world.snapshot()), final_world.unix_ms)
             log.info("Saved 400-year future island to %s", saved_path)
             return saved_path
+        score = (int(alive_sp >= 2), final_world.fauna.count)
+        if score > best_score:
+            best, best_score = final_world, score
 
-    saved_path = store.save(io.dumps(final_world.snapshot()), final_world.unix_ms)
-    log.info("Saved future island to %s", saved_path)
+    assert best is not None
+    # An earlier attempt has fallen behind the clock while the later ones ran.
+    best.advance_to_unix(max(best.unix_ms, (time.time_ns() // 1_000_000) + offset_ms))
+    saved_path = store.save(io.dumps(best.snapshot()), best.unix_ms)
+    log.info("Saved future island (best of the attempts) to %s", saved_path)
     return saved_path
 
 
