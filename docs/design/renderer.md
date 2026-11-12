@@ -1483,6 +1483,21 @@ events. Everything stays within each animal's leash of where the sim has it, so 
 sim has spread over its 4-cell links is drawn spread. Without `groups` (the needs off, older
 recordings) the mod is as before, the draw that ends included.
 
+**Fights** (`creatures/fight.ts`). A `fight` event (winners, losers, fallen, the place) is
+drawn in the view shown whether the mod is on or not, so that an onlooker reads who fights
+whom: the two sides line up face to face across the place, each in a rank across the line
+between them (four to a rank, one cell apart, a second rank a cell behind), their heads
+1.1 cells apart, the winners on the side they came from; they stare a second, then trade
+blows, each thrusting its head at the other side out of step with its neighbours, a spark
+(the face-off's, `sparks.ts`) where each blow lands, the losers striking half as often. The
+sim settles a fight in one tick, so how long it is drawn is the renderer's: 2.5 seconds and
+half a second a fighter, at most 7. Then the losers back off 2.5 cells from the winners
+before going where the sim has them; while the sim has them fleeing (`fleeing`, for
+`[needs] flee_hours`) they hurry (1.5 times their pace) and limp (the pace dropping by up to
+55% at each step). The fallen stand through the stare and two blows, then fall as the
+killed do (`fought`) and leave remains. No sound: none of the other effects has one.
+`?film` stills can stage one with `window.__fight(winners, losers, x, y)`.
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is

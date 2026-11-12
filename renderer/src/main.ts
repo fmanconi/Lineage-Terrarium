@@ -262,6 +262,8 @@ declare global {
     __feed?: (id: number, food: "none" | "plants" | "meat" | "water") => boolean;
     /** Draw animal `id` this hungry and thirsty, 0–1 each (needs step 6, staged). */
     __strain?: (id: number, hunger: number, thirst: number) => boolean;
+    /** Stage a fight of the sim between animals by id at (x, y), cells (needs step 6). */
+    __fight?: (winners: number[], losers: number[], x: number, y: number) => number;
     __hunt?: (hunterId: number, preyId: number) => boolean;
     __birth?: (motherId: number, childId: number, egg?: boolean) => boolean;
     /** Draw animal `id` with a rare gene by its look too (R5: rare genes in action, staged). */
@@ -1065,6 +1067,7 @@ async function start(): Promise<void> {
   window.__send = (id, x, y) => herd.send(id, x, y);
   window.__feed = (id, food) => herd.feed(id, food);
   window.__strain = (id, hunger, thirst) => herd.strain(id, hunger, thirst);
+  window.__fight = (winners, losers, x, y) => herd.fight(winners, losers, { x, y }, true);
   window.__hunt = (hunterId, preyId) => herd.hunt(hunterId, preyId);
   window.__birth = (motherId, childId, egg) => herd.birth(motherId, childId, egg);
   window.__grant = (id, look) => herd.grant(id, look);

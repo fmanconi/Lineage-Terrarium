@@ -29,6 +29,7 @@ import {
   type Phenotype,
   type PhenotypeConfig,
 } from "./creatures/phenotype";
+import { FALL_AFTER_S } from "./creatures/fight";
 import { strainOf } from "./creatures/needs";
 import { EGG_BROOD, NEWBORN_S } from "./creatures/nursery";
 import { DYING, Remains, type BodyView, type Cause, type Laid } from "./creatures/remains";
@@ -337,6 +338,29 @@ export class Herd {
   }
 
   /**
+   * A fight (needs step 6, `creatures/fight.ts`): the animals `winners` and `losers` (ids)
+   * line up face to face across `at` (cells) and fight it out, in the view shown. Returns
+   * how many are drawn fighting (0 when the view shows no bodies or none of them lives).
+   */
+  fight(
+    winners: readonly number[],
+    losers: readonly number[],
+    at: { x?: number; y?: number },
+    byHand = false,
+  ): number {
+    const shown = this.shown();
+    if (shown === null) return 0;
+    const slots = (ids: readonly number[]): number[] =>
+      ids.map((id) => this.roster.slotOf(id)).filter((slot): slot is number => slot !== undefined);
+    const won = slots(winners);
+    const lost = slots(losers);
+    const first = this.roster.where.get(winners[0] ?? -1);
+    const x = at.x ?? first?.x ?? 0;
+    const y = at.y ?? first?.y ?? 0;
+    return shown.fight(won, lost, x, y, byHand);
+  }
+
+  /**
    * Animal `id` is this hungry and thirsty (0–1 each), whatever the stream says from now on
    * (debugging the look, needs step 6). False if it is not alive.
    */
@@ -546,6 +570,12 @@ export class Herd {
       }
     } else if (message.type === "creatures") this.takeCreatures(message);
     if (message.type === "clock" || message.type === "creatures") this.remains.now = message.t_ms;
+    // The sim's fights (needs step 6), drawn in the view shown.
+    if (message.type === "events") {
+      for (const event of message.events) {
+        if (event.kind === "fight") this.fight(event.winners ?? [], event.losers ?? [], event);
+      }
+    }
     // A new world: nothing of the old one lies on its land.
     if (message.type === "events" && message.events.some(({ kind }) => kind === "world_began")) {
       this.remains.clear();
@@ -765,10 +795,13 @@ export class Herd {
       const by = killers.get(id);
       const hunter = by === undefined || !alive.has(by) ? undefined : this.roster.slotOf(by);
       const laid = this.layers.middle.has(slot) ? this.laid(slot) : null;
+      // One fallen in a fight (needs step 6) stands through the first blows, then falls.
       const wait =
         cause === "killed" && hunter !== undefined && shown !== null
           ? (shown.hunt(hunter, slot) ?? 0)
-          : 0;
+          : cause === "fought" && shown !== null
+            ? FALL_AFTER_S
+            : 0;
       // A venomous hunter's kill puffs green (R5, `creatures/venom.ts`).
       const venom = wait > 0 && hunter !== undefined && shown?.venomous(hunter) === true;
       if (cause !== undefined && laid !== null) this.remains.died(cause, laid, wait, venom);
@@ -883,6 +916,7 @@ export class Herd {
     layer.setFood(slot, roster.foodOf(id));
     layer.setStrain(slot, strainOf(roster.energy.get(id), roster.water.get(id)));
     layer.setGroup(slot, roster.groups.get(id) ?? 0);
+    layer.setFleeing(slot, roster.fleeing.has(id));
     layer.simGroups = roster.hasGroups;
     const where = roster.where.get(id);
     if (where !== undefined) layer.anchor(slot, where.x, where.y);
