@@ -88,6 +88,7 @@ import type { CreatureSeed } from "./seed";
 import type { Footprints, Passable } from "./habitat";
 import { dotOf, dotSize } from "./markers";
 import { Flecks, bite, flecks, type Food } from "./eating";
+import { NO_STRAIN, leanUnder, paceUnder, pantUnder, shoreSpot, type Strain } from "./needs";
 import {
   BITE_INTO,
   DUST,
@@ -345,6 +346,10 @@ interface Creature {
   food: Food;
   /** The phase of its last bite, to know when a fleck is thrown. */
   bitePhase: number;
+  /** How hungry and thirsty it is (needs step 6, `needs.ts`): thin, panting, low, slow. */
+  strain: Strain;
+  /** Drinking (needs step 6): which way the water lies from where it stands. */
+  drinkFacing?: number;
   /** Every sprite of the body with its colour and opacity out of water. */
   paints: { sprite: Sprite; colour: number; alpha: number }[];
   /** The water it was last coloured for (`seaKey`), -1 for none. */
@@ -418,6 +423,14 @@ const DUST_PIXELS = 5;
 const KICK_BACK = 0.6;
 /** An eating animal's pause is kept at least this long (seconds), so it does not stroll off. */
 const EAT_HOLD_S = 1;
+/**
+ * A drinker further than this from the shore it drinks at (a share of its length and some
+ * cells: more than a walk counts as arrived, `motion.ts`) walks there before it laps.
+ */
+const DRINK_REACH_SHARE = 0.2;
+/** At the end of its water, an animal hangs its head this share as far as in a storm. */
+const THIRST_HUNCH = 0.8;
+const DRINK_REACH = 0.15;
 /** Ripples round a walker in the water: the foam's white. */
 const RIPPLE_TINT = 0xf4fbff;
 /** The most foam dashes of swimmers' wakes out at once (R5, `wake.ts`). */
@@ -835,6 +848,32 @@ export class CreatureLayer {
     const creature = this.creatures[index];
     if (creature === undefined || (creature.staged === true && !staged)) return;
     creature.food = food;
+    if (food !== "water") delete creature.drinkFacing;
+  }
+
+  /** How hungry and thirsty slot `index`'s animal is (needs step 6, `needs.ts`). */
+  setStrain(index: number, strain: Strain, staged = false): void {
+    const creature = this.creatures[index];
+    if (creature === undefined || (creature.staged === true && !staged)) return;
+    creature.strain = strain;
+  }
+
+  /**
+   * Where a drinker stands (needs step 6): on the shore of the water nearest to where the
+   * sim has it, facing the water; where the sim has it if no water is drawn near.
+   */
+  private drinkingAt(creature: Creature, x: number, y: number): Point {
+    const sea = this.sea;
+    if (creature.food !== "water" || sea === null || creature.plan.swims) return { x, y };
+    const spot = shoreSpot(
+      x,
+      y,
+      (u, v) => sea(u, v) !== null,
+      (u, v) => this.clear(creature, u, v),
+    );
+    if (spot === null) return { x, y };
+    creature.drinkFacing = spot.heading;
+    return spot;
   }
 
   /**
@@ -1407,6 +1446,8 @@ export class CreatureLayer {
     }
     const { plan } = creature;
     const walker = { head, heading: creature.heading, pace: plan.pace, length: plan.length };
+    // A drinker goes to the shore of the water drawn by it (needs step 6).
+    ({ x, y } = this.drinkingAt(creature, x, y));
     if (reanchor(motion, walker, x, y)) {
       // Put there, beside the trunk or bush it may be in (R5): the body comes along in a
       // line behind the head.
@@ -2081,6 +2122,7 @@ export class CreatureLayer {
       legSprites: null,
       food: "none",
       bitePhase: 0,
+      strain: NO_STRAIN,
       pen: seed.pen,
       container,
       marker,
@@ -2327,18 +2369,37 @@ export class CreatureLayer {
       creature.waterPace *
       (creature.hunt?.speed ?? 1) *
       (1 - HUDDLE_SLOW * creature.drench.huddle) *
-      (creature.court === undefined ? 1 : COURT_TROT);
+      (creature.court === undefined ? 1 : COURT_TROT) *
+      // Hungry or thirsty it drags along (needs step 6).
+      paceUnder(creature.strain);
     walker.length = plan.length;
     // A body that turns on the spot lets its head turn as it likes, and comes round after.
     walker.neck = stiff.pivots ? undefined : neckDirection(joints, creature.heading);
     walker.bend = stiff.neck;
     walker.turning = stiff.turning;
     // Eating, it stands where it is and keeps its head down: no stroll, no looking about.
-    if (creature.food !== "none" && motion.mode !== "travel" && creature.hunt === undefined) {
+    // A drinker not yet at the shore walks there first (needs step 6).
+    const { anchor: at } = motion;
+    const toShore = Math.hypot(head.x - at.x, head.y - at.y);
+    if (
+      creature.food === "water" &&
+      motion.mode !== "travel" &&
+      toShore > DRINK_REACH_SHARE * plan.length + DRINK_REACH
+    ) {
+      motion.mode = "travel";
+      motion.goal.x = at.x;
+      motion.goal.y = at.y;
+    } else if (
+      creature.food !== "none" &&
+      motion.mode !== "travel" &&
+      creature.hunt === undefined
+    ) {
       motion.mode = "pause";
       motion.timer = Math.max(motion.timer, EAT_HOLD_S);
-      motion.look = creature.heading;
-      motion.facing = creature.heading;
+      // A drinker turns to the water (needs step 6).
+      const facing = creature.drinkFacing ?? creature.heading;
+      motion.look = facing;
+      motion.facing = facing;
     }
     this.living = creature;
     const ground = this.livingGround;
@@ -2451,15 +2512,19 @@ export class CreatureLayer {
     // Shaking off the rain, or hunched in a storm (R5): its joints moved for the drawing
     // only, put back after.
     const moved = this.weathered(creature);
-    const low = 1 - HUDDLE_LOW * creature.drench.huddle;
+    // Thirsty, it holds itself low as it does hunched in a storm (needs step 6).
+    const { strain } = creature;
+    const low = 1 - HUDDLE_LOW * Math.max(creature.drench.huddle, strain.thirst);
     // Basking (R5), it is pressed flat and spread out: wider, its parts further out to its
     // sides, lower toward the ground; drawn back as it was once it is up.
     const flat = creature.basker.share * creature.basker.share * (3 - 2 * creature.basker.share);
-    const widen = flat > 0 || creature.spread;
-    creature.spread = flat > 0;
+    // Hungry, it is drawn thin (needs step 6).
+    const lean = leanUnder(strain);
+    const widen = flat > 0 || lean < 1 || creature.spread;
+    creature.spread = flat > 0 || lean < 1;
     const spreads = 1 + BASK_SPREADS * flat;
     const lowers = 1 - BASK_LOWERS * flat;
-    const widens = 1 + BASK_WIDENS * flat;
+    const widens = (1 + BASK_WIDENS * flat) * lean;
     // The gait moves on first (the parts do not read it, the legs do).
     this.step(creature, dtS);
     creature.unsettled = false;
@@ -2511,7 +2576,7 @@ export class CreatureLayer {
         // Asleep it breathes slower and deeper (R5), on its own clock so that it does not jump.
         const clock = creature.torpid
           ? this.clock / TORPID_BREATH
-          : breathClock(creature.sleep, dtS);
+          : breathClock(creature.sleep, dtS * pantUnder(creature.strain));
         const full = breath(clock, creature.mass, creature.breathOffset);
         const texels = part.shape === "bar" ? WHITE_TEXELS : DISC_SIZE;
         const deeper = BREATH_WIDENS * breathDepth(creature.sleep);
@@ -2541,7 +2606,7 @@ export class CreatureLayer {
    */
   private posedAsBefore(creature: Creature): boolean {
     const { joints } = creature;
-    const size = joints.length * 2 + 7;
+    const size = joints.length * 2 + 9;
     let posed = creature.posed;
     let same = posed !== null && posed.length === size;
     if (posed === null || posed.length !== size) posed = creature.posed = new Float64Array(size);
@@ -2560,6 +2625,8 @@ export class CreatureLayer {
     now[at++] = creature.drench.huddle;
     now[at++] = creature.drench.age;
     now[at++] = tuckOf(creature.sleep);
+    now[at++] = creature.strain.hunger;
+    now[at++] = creature.strain.thirst;
     for (let k = 0; k < size; k++) {
       if (posed[k] !== now[k]) {
         posed[k] = now[k] ?? 0;
@@ -2579,7 +2646,7 @@ export class CreatureLayer {
       if (part.joint === creature.chest && part.layer > LAYER.ground && part.layer <= LAYER.light) {
         const clock = creature.torpid
           ? this.clock / TORPID_BREATH
-          : breathClock(creature.sleep, dtS);
+          : breathClock(creature.sleep, dtS * pantUnder(creature.strain));
         const full = breath(clock, creature.mass, creature.breathOffset);
         const texels = part.shape === "bar" ? WHITE_TEXELS : DISC_SIZE;
         const deeper = BREATH_WIDENS * breathDepth(creature.sleep);
@@ -2596,7 +2663,9 @@ export class CreatureLayer {
   private weathered(creature: Creature): boolean {
     const { joints, plan, drench: state } = creature;
     const shaking = state.age >= 0;
-    if (!shaking && state.huddle <= 0) return false;
+    // Thirsty, it hangs its head as it does hunched in a storm (needs step 6).
+    const hunch = Math.max(state.huddle, THIRST_HUNCH * creature.strain.thirst);
+    if (!shaking && hunch <= 0) return false;
     for (let i = 0; i < joints.length && i < this.heldX.length; i++) {
       const joint = joints[i];
       if (joint === undefined) continue;
@@ -2605,8 +2674,8 @@ export class CreatureLayer {
     }
     const cos = Math.cos(creature.heading);
     const sin = Math.sin(creature.heading);
-    if (state.huddle > 0) {
-      const back = HUDDLE_HEAD * plan.spacing * state.huddle;
+    if (hunch > 0) {
+      const back = HUDDLE_HEAD * plan.spacing * hunch;
       const head = joints[0];
       const neck = joints[1];
       if (head !== undefined) {

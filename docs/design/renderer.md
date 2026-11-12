@@ -1451,6 +1451,24 @@ changes as the sea does: with each day's `land` (the sim shrinks it in a drought
 it again after rain), and its shore breathes with the same tide. Only the drawing changes:
 the creatures' positions are the sim's.
 
+**Hunger and thirst** (`creatures/needs.ts`). The creatures message carries each one's
+`water` in sixteenths (as `energy`), who `drinking` in the sim's last tick (at water and not
+full) and who is `fleeing` a lost fight. The owner asked that a need be seen; an icon over
+the head would not sit with the cosy look, so it is in the body (the choice made here):
+below 5 sixteenths of energy an animal is drawn thin (its body up to 30% narrower, the eyes
+and shadow as they are) and goes slower; below 5 sixteenths of water it pants (its chest
+breathes up to 2.5 times as fast), holds itself low and hangs its head (the storm's hunch,
+`weather.ts`, up to 0.8 of it) and goes slower; slower by the larger need, up to 40%.
+Drinking is drawn as eating is (`eating.ts`, food "water"): the drinker walks to the shore
+of the drawn water nearest to where the sim has it (`shoreSpot`, within 3 cells), turns to
+it and laps with its head low, a pale drop now and then. A death by thirst goes pale and
+slow as the starved (`remains.ts`). The chronicle tells a species dying of thirst or hunger
+(kind `hardship`: "The Maleno are dying of thirst: 4 of them in a day.", a cracked-drop
+icon on the scroll; a fight has crossed horns), and the field guide's species page says how
+many show thirst and hunger now and how many this page has seen die of each. The name card
+of the animal followed does not change with its needs (a new card slides out and in; its
+body shows them), and the director moves on from an animal that dies (R3).
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is

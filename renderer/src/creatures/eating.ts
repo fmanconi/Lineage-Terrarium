@@ -10,8 +10,12 @@
 import { Container, Sprite, type Texture } from "pixi.js";
 import type { Point } from "./chain";
 
-/** What an animal is eating: nothing, plants (or algae), meat. */
-export type Food = "none" | "plants" | "meat";
+/**
+ * What an animal is eating: nothing, plants (or algae), meat; or water it drinks (needs
+ * step 6, ADR 0026), drawn the same way: the head lapping low and quick at the water before
+ * it, a pale drop now and then.
+ */
+export type Food = "none" | "plants" | "meat" | "water";
 
 /** A grazer's nibbles: this many a second, reaching this share of a body spacing forward. */
 const NIBBLES_PER_S = 2.2;
@@ -22,15 +26,18 @@ const NIBBLES_IN_A_ROW = 4;
 const TUGS_PER_S = 1.4;
 const TUG_ASIDE = 0.6;
 const TUG_BACK = 0.3;
+/** Water is lapped: this many laps a second, the head reaching this share of a spacing. */
+const LAPS_PER_S = 3.2;
+const LAP_REACH = 0.55;
 /** A fleck is thrown from the mouth this far into a nibble or a tug, every so many. */
 const FLECK_AT = 0.95;
-const FLECK_EVERY = { plants: 2, meat: 2 } as const;
+const FLECK_EVERY = { plants: 2, meat: 2, water: 3 } as const;
 /** Seconds a fleck lasts, and how far (cells) it rises and drifts aside meanwhile. */
 const FLECK_S = 0.45;
 const FLECK_RISE = 0.3;
 const FLECK_DRIFT = 0.12;
 /** Flecks: the green of a bitten leaf and the red of meat, and how many may be out at once. */
-const FLECK_COLOUR = { plants: 0x7fbf4a, meat: 0xb83a3a } as const;
+const FLECK_COLOUR = { plants: 0x7fbf4a, meat: 0xb83a3a, water: 0xd8f4ff } as const;
 const FLECKS = 48;
 
 /**
@@ -45,7 +52,7 @@ export function bite(
   spacing: number,
 ): { forward: number; aside: number; phase: number; count: number } {
   if (food === "none") return { forward: 0, aside: 0, phase: 0, count: 0 };
-  const rate = food === "plants" ? NIBBLES_PER_S : TUGS_PER_S;
+  const rate = food === "plants" ? NIBBLES_PER_S : food === "water" ? LAPS_PER_S : TUGS_PER_S;
   const turns = timeS * rate + offset;
   const count = Math.floor(turns);
   const phase = turns - count;
@@ -60,6 +67,11 @@ export function bite(
       phase,
       count: resting ? -1 : count,
     };
+  }
+  if (food === "water") {
+    // Down and up evenly, the head kept low over the water: it laps.
+    const reach = 0.5 - 0.5 * Math.cos(2 * Math.PI * phase);
+    return { forward: LAP_REACH * spacing * (0.4 + 0.6 * reach), aside: 0, phase, count };
   }
   const swing = Math.sin(2 * Math.PI * phase);
   return {

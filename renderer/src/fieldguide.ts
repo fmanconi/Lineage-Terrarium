@@ -618,8 +618,16 @@ function paintSpeciesSpread(view: FieldGuideView, h: DrawHelpers): void {
   h.text(`Adults: ${adults}  Young: ${selected.young}`, notesX, 58, WORD_INK);
   h.text(`Awake: ${awake}  Sleep: ${selected.torpid}`, notesX, 69, WORD_INK);
   h.text(`Graze: ${selected.grazing}  Feed: ${selected.feeding}`, notesX, 80, WORD_INK);
-  // Terrarium XL: the species' size class in centimetres and kilograms.
-  if (isXlScaleActive()) {
+  // The needs on (step 6): who shows thirst and hunger now, and of what this species was
+  // seen to die; in the XL mod's place, which then gives way.
+  const needs = selected.needs;
+  if (needs !== undefined) {
+    const line =
+      `Thirsty ${needs.thirsty} Hungry ${needs.hungry}` +
+      `  Died: thirst ${needs.diedThirst} hunger ${needs.diedHunger}`;
+    h.text(fitText(line, notesW), notesX, 89, FADED_INK);
+  } else if (isXlScaleActive()) {
+    // Terrarium XL: the species' size class in centimetres and kilograms.
     h.text(fitText(formatMetricSize(selected.mass), notesW), notesX, 89, FADED_INK);
   }
 
@@ -1411,6 +1419,7 @@ export class FieldGuide {
         s.torpid,
         s.grazing,
         s.feeding,
+        s.needs ?? null,
         s.body,
       ]),
       viewState.guide.lineage.length,
