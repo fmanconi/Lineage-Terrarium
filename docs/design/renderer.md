@@ -1469,6 +1469,20 @@ many show thirst and hunger now and how many this page has seen die of each. The
 of the animal followed does not change with its needs (a new card slides out and in; its
 body shows them), and the director moves on from an animal that dies (R3).
 
+**Groups** (`creatures/pack.ts`, the Packs and Rivals mod). When the creatures message
+carries `groups`, the mod stops making packs up: the packs are the sim's groups (found once
+a day among one species' members within 4 cells, with ids that persist), and an animal in
+none goes alone. A group goes as one: paused, its members turn to the group's heading at up
+to a quarter turn a pass (a made-up pack, an eighth); a stroll leans 2.5 times toward it
+(1 for a made-up pack); each keeps a formation round the group's own middle, no further out
+than 1.2 body lengths × √members, walking back in from beyond it; crowding still steps a
+member apart. A nest is drawn only where a group of four or more has settled: its middle
+within 2 cells for 20 seconds (a group on the move has none); kept in the layer by group
+id. No face-off is made up between species, nor the alpha duel: the sim's fights come as
+events. Everything stays within each animal's leash of where the sim has it, so a group the
+sim has spread over its 4-cell links is drawn spread. Without `groups` (the needs off, older
+recordings) the mod is as before, the draw that ends included.
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is

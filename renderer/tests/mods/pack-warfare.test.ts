@@ -2,16 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { leash, newMotion, type Motion } from "../../src/creatures/motion";
 import {
+  HOME_DRIFT_CELLS,
+  HOME_SETTLE_S,
   NEST_MEMBERS,
   RETREAT_CELLS,
   STARE_S,
   alliesNear,
   findPacks,
+  formation,
   groupBySpecies,
   meanHeading,
   newPackState,
   packAdvantage,
+  simPacks,
   updatePackDynamics,
+  type Home,
+  type Nest,
   type PackMember,
 } from "../../src/creatures/pack";
 import {
@@ -335,5 +341,86 @@ describe("territorial warfare", () => {
     updatePackDynamics([sleeper, walker1, walker2], 0.2);
     expect(sleeper.motion.mode).toBe("stroll");
     expect(withinLeash(sleeper)).toBe(true);
+  });
+});
+
+describe("the sim's groups (needs step 6)", () => {
+  const inGroup = (a: Animal, group: number): Animal => Object.assign(a, { group });
+  const sim = (homes = new Map<number, Home>()) => ({ simGroups: () => true, homes });
+
+  it("are the packs: one group, however near the others are; none goes alone", () => {
+    const a = inGroup(animal(1, 10, 10), 7);
+    const b = inGroup(animal(1, 14, 10), 7);
+    const near = inGroup(animal(1, 10.5, 10), 8);
+    const alone = inGroup(animal(1, 11, 10), 0);
+    const packs = simPacks([a, b, near, alone]);
+    expect(packs).toEqual([[a, b], [near], [alone]]);
+    // Made up, the three near ones would be one pack, and the far one alone.
+    expect(findPacks([a, b, near, alone]).map((p) => p.length)).toEqual([3, 1]);
+  });
+
+  it("make up no face-off between species", () => {
+    const one = inGroup(animal(1, 10, 10), 3);
+    const other = inGroup(animal(2, 11, 10), 4);
+    const skirmish = vi.fn();
+    updatePackDynamics([one, other], 0.2, { ...sim(), skirmish });
+    expect(skirmish).not.toHaveBeenCalled();
+    expect(one.pack.stare).toBeLessThanOrEqual(0);
+  });
+
+  it("turn a group's paused members to one heading faster than a made-up pack", () => {
+    const make = (): Animal[] =>
+      [0, 0.9, -0.8, 1.6].map((h, k) => inGroup(animal(1, 10 + (k % 2), 10 + (k >> 1), h), 5));
+    const spread = (pack: Animal[]): number =>
+      Math.max(...pack.map((a) => off(a.heading, meanHeading(pack))));
+    const ours = make();
+    const theirs = make();
+    for (let pass = 0; pass < 3; pass++) {
+      updatePackDynamics(ours, 0.2, sim());
+      updatePackDynamics(theirs, 0.2);
+      for (const a of [...ours, ...theirs]) a.heading = a.motion.facing;
+    }
+    expect(spread(ours)).toBeLessThan(spread(theirs));
+  });
+
+  it("bring a member out beyond the group's formation back in", () => {
+    const group = [animal(1, 10, 10), animal(1, 10.8, 10), animal(1, 10, 10.8)].map((a) =>
+      inGroup(a, 2),
+    );
+    // The sim has it out at 14, beyond √4 × 1.2 cells of the group's middle.
+    const out = inGroup(animal(1, 14, 10), 2);
+    const all = [...group, out];
+    updatePackDynamics(all, 0.2, sim());
+    const middle = { x: (10 + 10.8 + 10 + 14) / 4, y: (10 + 10 + 10.8 + 10) / 4 };
+    expect(Math.hypot(14 - middle.x, 10 - middle.y)).toBeGreaterThan(formation(out, 4));
+    expect(out.motion.mode).toBe("stroll");
+    expect(out.motion.goal.x).toBeLessThan(14);
+    expect(withinLeash(out)).toBe(true);
+  });
+
+  it("keep a nest only where a group of four or more has settled", () => {
+    const homes = new Map<number, Home>();
+    const group = [animal(2, 10, 10), animal(2, 12, 10), animal(2, 10, 12), animal(2, 12, 12)].map(
+      (a) => inGroup(a, 9),
+    );
+    expect(updatePackDynamics(group, 1, sim(homes))).toEqual([]);
+    let nests: Nest[] = [];
+    for (let s = 0; s <= HOME_SETTLE_S; s++) nests = updatePackDynamics(group, 1, sim(homes));
+    expect(nests).toEqual([{ species: 2, x: 11, y: 11, members: 4 }]);
+    // On the move, it has none, and it settles anew.
+    for (const a of group) a.motion.anchor.x += HOME_DRIFT_CELLS + 1;
+    expect(updatePackDynamics(group, 1, sim(homes))).toEqual([]);
+    // Three, never one.
+    const few = group.slice(0, 3);
+    const fewHomes = new Map<number, Home>();
+    for (let s = 0; s <= HOME_SETTLE_S + 1; s++) {
+      expect(updatePackDynamics(few, 1, sim(fewHomes))).toEqual([]);
+    }
+  });
+
+  it("are not used while the stream has none: the made-up packs, as before", () => {
+    const pack = [animal(2, 10, 10), animal(2, 12, 10), animal(2, 10, 12), animal(2, 12, 12)];
+    const nests = updatePackDynamics(pack, 0.2, { simGroups: () => false, homes: new Map() });
+    expect(nests).toEqual([{ species: 2, x: 11, y: 11, members: 4 }]);
   });
 });

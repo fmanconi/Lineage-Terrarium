@@ -4,6 +4,11 @@
  * middle (drawn on the ground), and animals of two species meeting face off: sparks fly
  * and the side with fewer allies near backs away (`creatures/pack.ts`, driven by
  * `creatures/layer.ts`). Drawing only: where the sim has each animal is untouched.
+ *
+ * With the needs on (ADR 0026, step 6) the stream says which group each animal is in, and
+ * the mod draws those instead of making packs up: a group moves as one round its middle, a
+ * settled group of four or more keeps a nest, and no face-off is made up; the sim's own
+ * fights are drawn whether the mod is on or not (`creatures/fight.ts`).
  */
 import type { Mod, ModMetadata } from "../types";
 
