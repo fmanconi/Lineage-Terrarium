@@ -119,6 +119,14 @@ import { PipChrome } from "./pip";
 import { restoreDesktopPrefs } from "./prefs";
 import { KeyBar } from "./keybar";
 import { isDesktopPage, pointerCursor } from "./controls/pointer";
+import { bindCore } from "./controls/commands";
+import { HelpScreen } from "./controls/help";
+import type { Command, CommandContext } from "./controls/registry";
+
+/** Where a key is offered: whatever is open, the island, the island in the local view. */
+const ALWAYS: ReadonlySet<CommandContext> = new Set(["always"]);
+const SCENE_ONLY: ReadonlySet<CommandContext> = new Set(["scene"]);
+const SCENE_LOCAL: ReadonlySet<CommandContext> = new Set(["scene", "local-view"]);
 import { ChristmasMod } from "./mods/builtin/christmas";
 import { DashboardButtonsMod, type KeyBarOptions } from "./mods/builtin/dashboard-buttons";
 import {
@@ -298,6 +306,8 @@ declare global {
     __painting?: () => boolean;
     /** Move the atmosphere on by this many seconds (tests; with `?still` the only way it moves). */
     __advance?: (seconds: number) => void;
+    /** Whether the help screen (`?`) is open, and how many lines it lists (tests). */
+    __help?: () => { open: boolean; lines: number };
     /** Inspect or toggle the naturalist's field guide (tests). */
     __guide?: () => { open: boolean; tab: string; species: number; totalCreatures: number };
     /** The game window, told by the desktop app that the miniature took over (true) or
@@ -950,38 +960,50 @@ async function start(): Promise<void> {
     }
   };
 
-  window.addEventListener("keydown", (event) => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
-    userInteracted = true;
-    keyBar.wake();
-    if (event.key === "f" || event.key === "F" || event.key === "F11") {
-      event.preventDefault();
-      void toggleFullscreen();
-      return;
-    }
-    if (event.key === "p" || event.key === "P" || (pipWindow && event.key === "Escape")) {
-      event.preventDefault();
-      void togglePiP();
-      return;
-    }
-    if (event.key === "c" || event.key === "C") {
-      event.preventDefault();
-      takeSnapshot();
-      return;
-    }
-    if (event.key === "n" || event.key === "N") {
-      toggleSleep();
-      return;
-    }
+  // Every key is a command of the one registry (`controls/`, docs/design/controls.md):
+  // the scene's here, the mods' declared by each mod. The order of the steps below is the
+  // order keys were handled before the registry, so no key changed its meaning.
+  const commands = mods.commands;
+  bindCore(commands, {
+    "core.guide": () => toggleGuide(),
+    "core.view": () => press(),
+    "core.miracle": () => void invokeMiracle(true),
+    "core.night": () => toggleSleep(),
+    "core.mods": () => toggleMods(),
     // `Esc` closes whatever is open; with nothing open it opens the mod menu. The desktop
-    // app's fullscreen keeps `Esc` as its way out.
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (modMenu.isOpen()) modMenu.close();
+    // app's fullscreen keeps `Esc` as its way out; in the miniature it goes back.
+    "core.escape": () => {
+      if (pipWindow) void togglePiP();
+      else if (modMenu.isOpen()) modMenu.close();
       else if (fieldGuide.open) fieldGuide.close();
       else if (isFullscreen && window.pywebview?.api?.toggle_fullscreen !== undefined) {
         void toggleFullscreen();
       } else toggleMods();
+    },
+    "core.fullscreen": () => void toggleFullscreen(),
+    "core.pip": () => void togglePiP(),
+    "core.snapshot": () => takeSnapshot(),
+    "core.help": () => help.toggle(),
+  });
+  const help = new HelpScreen(WIDTH, HEIGHT, commands, (source) =>
+    source === "core" ? "the scene" : (mods.getMod(source)?.meta.name ?? source),
+  );
+  frame.append(help.element);
+  const core = (command: Command): boolean => command.source === "core";
+  window.__help = () => ({ open: help.isOpen(), lines: help.lines().length });
+
+  window.addEventListener("keydown", (event) => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    userInteracted = true;
+    keyBar.wake();
+    // The help screen is modal: it takes every key until it closes.
+    if (help.handleKey(event)) {
+      event.preventDefault();
+      return;
+    }
+    // Keys that work whatever is open: full screen, miniature, photo, night, Esc, help.
+    if (commands.dispatch(event, ALWAYS, core)) {
+      event.preventDefault();
       return;
     }
     // The mod menu is modal: `M` opens it from anywhere, even with every mod off.
@@ -989,28 +1011,19 @@ async function start(): Promise<void> {
       if (modMenu.handleKey(event)) event.preventDefault();
       return;
     }
-    if (event.key === "m" || event.key === "M") {
-      toggleMods();
-      return;
-    }
     if (fieldGuide.open) {
       if (event.key === "Tab") event.preventDefault();
       fieldGuide.handleKey(event.key, herd.speciesGuide(), settings, guideCallbacks);
       return;
     }
-    if (mods.dispatchKey(event)) return;
-    if (event.key === "Tab") {
+    const where = shot.view === "local" ? SCENE_LOCAL : SCENE_ONLY;
+    if (commands.dispatch(event, where, (command) => command.id === "core.mods")) return;
+    // The mods' keys come before the scene's Tab, G and V, as they always did.
+    if (mods.dispatchKey(event, where)) {
       event.preventDefault();
-      toggleGuide();
       return;
     }
-    if (event.key === "g" || event.key === "G") {
-      void invokeMiracle(true);
-      return;
-    }
-    if (event.key === "v" || event.key === "V" || event.key === " " || event.key === "Enter") {
-      press();
-    }
+    if (commands.dispatch(event, where, core)) event.preventDefault();
   });
 
   let lastPtr = { x: -1, y: -1 };
@@ -1030,6 +1043,11 @@ async function start(): Promise<void> {
     const rect = frame.getBoundingClientRect();
     const artX = ((event.clientX - rect.left) / Math.max(1, rect.width)) * WIDTH;
     const artY = ((event.clientY - rect.top) / Math.max(1, rect.height)) * HEIGHT;
+    // A click anywhere closes the help screen.
+    if (help.isOpen()) {
+      help.close();
+      return;
+    }
     if (modMenu.handlePointer(artX, artY)) return;
     const barHit = dashboardMod.hitAt(artX, artY);
     if (barHit !== null) {
@@ -1439,7 +1457,7 @@ async function start(): Promise<void> {
             ]
           : rawLamp;
 
-    applyPointer(fieldGuide.open || modMenu.isOpen());
+    applyPointer(fieldGuide.open || modMenu.isOpen() || help.isOpen());
 
     PROBE.enter("overlays");
     captions.update(dtS, lamp);
@@ -1503,6 +1521,7 @@ async function start(): Promise<void> {
       audioMuted: biophonyEngine.getSettings().muted || !isBiophonyActive(),
       scrollShowing,
       lamp,
+      commands,
     };
     // The frame's state for the mods: key bar options and environmental telemetry
     const atmoState = atmosphere.state;
@@ -1536,6 +1555,7 @@ async function start(): Promise<void> {
     };
     mods.dispatchUpdate(dtS, modOptions);
     modMenu.update(dtS, lamp);
+    help.update(lamp);
 
     if (showcase !== null && overlay !== null) {
       const { act } = showcase.now;

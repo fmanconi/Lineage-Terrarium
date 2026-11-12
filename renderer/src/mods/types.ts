@@ -6,7 +6,23 @@
  * from the mod menu (`M`). Its on/off state is the registry's, persisted locally.
  */
 import type { Container } from "pixi.js";
+import type { CommandSpec } from "../controls/registry";
 import type { StorageLike } from "../settings";
+
+/**
+ * A key a mod answers to, declared in the scene's one registry of commands
+ * (`controls/registry.ts`): the help screen and the mod menu list it, and a key two mods
+ * claim is shown as a conflict. Its id is `<mod id>.<name>`. With `run` the command acts
+ * by itself; without, the key is handed to the mod's `onKey` (built-in mods that had one).
+ * New keys go here: `onKey` alone still works, but nobody can see what it listens to.
+ */
+export interface ModCommand extends Omit<CommandSpec, "id" | "group"> {
+  name: string;
+  /** The help screen's group; `mods` when left out. */
+  group?: CommandSpec["group"];
+  /** Its action; returning `false` says it did not use the key. */
+  run?: (e: KeyboardEvent) => unknown;
+}
 
 export interface ModMetadata {
   /** Stable key in the persisted state: never rename a released mod's id. */
@@ -46,6 +62,8 @@ export interface Mod {
   readonly meta: ModMetadata;
   /** The mod's drawing on the scene, if it has any. */
   readonly layers?: ModLayers;
+  /** The keys it answers to (see `ModCommand`). */
+  readonly commands?: readonly ModCommand[];
   /** Called once, before the first `enable` or `disable`. */
   init(ctx: ModContext): void;
   enable(): void;
@@ -53,7 +71,10 @@ export interface Mod {
   isEnabled(): boolean;
   /** Each frame while enabled; `options` is the frame's state, as `main.ts` hands it out. */
   update?(dtS: number, options: Record<string, unknown>): void;
-  /** A key press while enabled; `true` if the mod used it (nothing else then sees it). */
+  /**
+   * A key press while enabled; `true` if the mod used it (nothing else then sees it). A mod
+   * that declares `commands` gets here only the keys they name.
+   */
   onKey?(e: KeyboardEvent): boolean;
   /** A click at art pixel (artX, artY) while enabled; `true` if the mod used it. */
   onPointer?(artX: number, artY: number, e: PointerEvent): boolean;

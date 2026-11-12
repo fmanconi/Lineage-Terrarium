@@ -15,7 +15,7 @@
  * Renderer-only: zero impact on `sim/` determinism or server saves.
  */
 import type { StorageLike } from "../../settings";
-import type { Mod, ModContext, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModContext, ModMetadata } from "../types";
 
 export type MacroZoomLevel = 1 | 2 | 3 | 4;
 
@@ -70,6 +70,16 @@ export class XlScaleMod implements Mod {
       "A closer zoom in the local view (Z or the mouse wheel), and a wider range of body sizes.",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "zoom",
+      keys: ["z"],
+      label: "Zoom",
+      help: "Close Zoom: 1x, 2x, 3x on the animal followed (or the mouse wheel)",
+      group: "view",
+      context: "local-view",
+    },
+  ];
 
   private level: MacroZoomLevel = 1;
   private view: string | null = null;

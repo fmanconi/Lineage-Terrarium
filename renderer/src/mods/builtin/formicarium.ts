@@ -19,7 +19,7 @@ import { Container, Graphics } from "pixi.js";
 import { INK, PAPER } from "../../captions";
 import { GLYPH_ROWS, draw as drawCaption, measure } from "../../pixelfont";
 import type { Land } from "../../terrain/land";
-import type { Mod, ModContext, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModContext, ModLayers, ModMetadata } from "../types";
 
 export interface AntColony {
   id: number;
@@ -424,6 +424,15 @@ export class FormicariumMod implements Mod {
       "Ant nests, scent trails between nests and food, workers and soldiers, and carrion carried away.",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "scent",
+      keys: ["i"],
+      label: "Scent",
+      help: "Ant Colonies: show or hide the scent trails",
+      context: "scene",
+    },
+  ];
 
   private readonly groundContainer = new Container();
   private readonly overContainer = new Container();

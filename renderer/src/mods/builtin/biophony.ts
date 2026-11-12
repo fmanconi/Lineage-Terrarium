@@ -18,7 +18,7 @@ import { Container, Graphics } from "pixi.js";
 import { draw, measure } from "../../pixelfont";
 import type { StorageLike } from "../../settings";
 import { MODS_STORAGE_KEY } from "../registry";
-import type { Mod, ModContext, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModContext, ModLayers, ModMetadata } from "../types";
 
 export const BIOPHONY_STORAGE_KEY = "lineage_biophony_settings_v1";
 /** Seconds between two thunder rumbles at least: a storm lasts many frames, one rumble each. */
@@ -649,6 +649,42 @@ export class BiophonyMod implements Mod {
       "Sound from the scene: wind, surf, rain and the animals. U mutes, - and + set the volume, 0 resets it.",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "mute",
+      keys: ["u"],
+      label: "",
+      help: "Sound on or off",
+      group: "audio",
+      context: "scene",
+    },
+    {
+      name: "louder",
+      keys: ["+", "=", "]"],
+      cap: "+",
+      label: "Louder",
+      help: "Sound louder (also = and ])",
+      group: "audio",
+      context: "scene",
+    },
+    {
+      name: "softer",
+      keys: ["-", "_", "["],
+      cap: "-",
+      label: "Softer",
+      help: "Sound softer (also _ and [)",
+      group: "audio",
+      context: "scene",
+    },
+    {
+      name: "reset",
+      keys: ["0"],
+      label: "Volume",
+      help: "Sound back to its usual volume",
+      group: "audio",
+      context: "scene",
+    },
+  ];
 
   private readonly screenContainer = new Container();
   private readonly toastGfx = new Graphics();
