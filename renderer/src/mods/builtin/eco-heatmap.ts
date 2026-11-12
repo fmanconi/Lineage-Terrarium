@@ -21,7 +21,7 @@ import { Graphics } from "pixi.js";
 import { INK, PAPER } from "../../captions";
 import { GLYPH_ROWS, draw as drawCaption, measure } from "../../pixelfont";
 import type { Land } from "../../terrain/land";
-import type { Mod, ModContext, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModContext, ModLayers, ModMetadata } from "../types";
 
 export type HeatmapMode = "off" | "flora" | "fauna" | "activity";
 
@@ -250,6 +250,15 @@ export class EcoHeatmapMod implements Mod {
     description: "Maps over the scene of plant cover, animal numbers and grazing.",
     defaultEnabled: false,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "mode",
+      keys: ["e"],
+      label: "Overlay",
+      help: "Data Overlays: next map (plant cover, animals, grazing, off)",
+      context: "scene",
+    },
+  ];
 
   /** The grid over the island (cells) and the badge in the corner (screen). */
   private readonly grid = new Graphics();

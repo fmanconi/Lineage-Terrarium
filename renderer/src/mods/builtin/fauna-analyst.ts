@@ -11,7 +11,7 @@
  * Pure renderer overlay: zero simulation state alteration.
  */
 import { Container, Graphics } from "pixi.js";
-import type { Mod, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModLayers, ModMetadata } from "../types";
 
 export type AnalystMode = "vectors" | "density" | "killzones" | "territories";
 
@@ -33,6 +33,15 @@ export class FaunaAnalystMod implements Mod {
       "Scientific ecosystem diagnostics: vectors, population heatmaps, hunting kill zones, and pack territories. Cycle mode with [E].",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "mode",
+      keys: ["e"],
+      label: "Analyst",
+      help: "Fauna Analyst: next diagnostic layer (vectors, heat, kills, packs, off)",
+      context: "scene",
+    },
+  ];
 
   private readonly over = new Container();
   private readonly graphics = new Graphics();
@@ -153,12 +162,19 @@ export class FaunaAnalystMod implements Mod {
         this.drawKillZones(g);
         break;
       case "territories":
-        this.drawTerritories(g, animals, options.nests as { x: number; y: number; species: number }[] | undefined);
+        this.drawTerritories(
+          g,
+          animals,
+          options.nests as { x: number; y: number; species: number }[] | undefined,
+        );
         break;
     }
   }
 
-  private drawVectors(g: Graphics, animals: readonly { x: number; y: number; heading?: number }[]): void {
+  private drawVectors(
+    g: Graphics,
+    animals: readonly { x: number; y: number; heading?: number }[],
+  ): void {
     for (const a of animals) {
       const heading = a.heading ?? 0;
       const len = 1.2;
@@ -172,10 +188,16 @@ export class FaunaAnalystMod implements Mod {
       const arrowAng = Math.PI / 6;
       const arrowLen = 0.4;
       g.moveTo(endX, endY)
-        .lineTo(endX - Math.cos(heading - arrowAng) * arrowLen, endY - Math.sin(heading - arrowAng) * arrowLen)
+        .lineTo(
+          endX - Math.cos(heading - arrowAng) * arrowLen,
+          endY - Math.sin(heading - arrowAng) * arrowLen,
+        )
         .stroke({ width: 0.2, color: 0x44d4ff, alpha: 0.8 });
       g.moveTo(endX, endY)
-        .lineTo(endX - Math.cos(heading + arrowAng) * arrowLen, endY - Math.sin(heading + arrowAng) * arrowLen)
+        .lineTo(
+          endX - Math.cos(heading + arrowAng) * arrowLen,
+          endY - Math.sin(heading + arrowAng) * arrowLen,
+        )
         .stroke({ width: 0.2, color: 0x44d4ff, alpha: 0.8 });
     }
   }
@@ -209,8 +231,12 @@ export class FaunaAnalystMod implements Mod {
       g.circle(k.x, k.y, 2.5).fill({ color: 0xd82828, alpha: 0.25 * fade });
       g.circle(k.x, k.y, 2.5).stroke({ width: 0.2, color: 0xff4444, alpha: 0.6 * fade });
       // Inner cross mark
-      g.moveTo(k.x - 0.5, k.y).lineTo(k.x + 0.5, k.y).stroke({ width: 0.2, color: 0xffffff, alpha: 0.8 * fade });
-      g.moveTo(k.x, k.y - 0.5).lineTo(k.x, k.y + 0.5).stroke({ width: 0.2, color: 0xffffff, alpha: 0.8 * fade });
+      g.moveTo(k.x - 0.5, k.y)
+        .lineTo(k.x + 0.5, k.y)
+        .stroke({ width: 0.2, color: 0xffffff, alpha: 0.8 * fade });
+      g.moveTo(k.x, k.y - 0.5)
+        .lineTo(k.x, k.y + 0.5)
+        .stroke({ width: 0.2, color: 0xffffff, alpha: 0.8 * fade });
     }
   }
 

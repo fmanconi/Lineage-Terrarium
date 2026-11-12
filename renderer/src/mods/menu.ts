@@ -17,6 +17,8 @@ import {
 import type { Rgb } from "../atmosphere/light";
 import { paintKeycap, keycapWidth, type KeyGlyph } from "../keybar";
 import { draw, measure, wrap } from "../pixelfont";
+import { conflictText } from "../controls/help";
+import { capOf } from "../controls/registry";
 import type { ModRegistry } from "./registry";
 
 /** Colours matching `keybar.ts` and `card.ts`. */
@@ -64,7 +66,14 @@ export interface MenuEntry {
   author?: string;
   description: string;
   enabled: boolean;
+  /** The keys it declared, as one line (`E Analyst  Z Zoom`). */
+  keys?: string;
+  /** A key it shares with another mod that is on, in words. */
+  conflict?: string;
 }
+
+/** A conflict's line in the description box: the dark ember of a warning. */
+const WARN_INK = 0xa8401c;
 
 export interface MenuLayout {
   picture: Picture;
@@ -157,11 +166,18 @@ export function paintModMenu(
     x += text(chosen.name, x, DESCRIPTION_TOP, INK);
     x += text(` v${chosen.version}`, x, DESCRIPTION_TOP, FADED_INK);
     if (chosen.author !== undefined) text(` by ${chosen.author}`, x, DESCRIPTION_TOP, FADED_INK);
-    wrap(chosen.description, TEXT_WIDTH)
-      .slice(0, DESCRIPTION_LINES)
-      .forEach((line, i) => {
-        text(line, TEXT_LEFT, DESCRIPTION_TOP + (i + 1) * DESCRIPTION_LINE + 1, INK);
-      });
+    // The last lines of the box: the mod's keys, then a conflict, read from the registry.
+    const extra: { line: string; colour: number }[] = [];
+    if (chosen.keys !== undefined) extra.push({ line: `Keys: ${chosen.keys}`, colour: FADED_INK });
+    if (chosen.conflict !== undefined) extra.push({ line: chosen.conflict, colour: WARN_INK });
+    const lines = wrap(chosen.description, TEXT_WIDTH)
+      .slice(0, DESCRIPTION_LINES - extra.length)
+      .map((line) => ({ line, colour: INK }));
+    for (const { line, colour } of extra)
+      lines.push({ line: wrap(line, TEXT_WIDTH)[0] ?? "", colour });
+    lines.forEach(({ line, colour }, i) => {
+      text(line, TEXT_LEFT, DESCRIPTION_TOP + (i + 1) * DESCRIPTION_LINE + 1, colour);
+    });
   }
 
   const hints: { key: KeyGlyph; label: string }[] = [
@@ -330,12 +346,23 @@ export class ModMenu {
   }
 
   private entries(): MenuEntry[] {
-    return this.registry.getMods().map((mod) => ({
-      name: mod.meta.name,
-      version: mod.meta.version,
-      ...(mod.meta.author === undefined ? {} : { author: mod.meta.author }),
-      description: mod.meta.description,
-      enabled: this.registry.isModEnabled(mod.meta.id),
-    }));
+    const conflicts = this.registry.commands.conflicts();
+    const nameOf = (source: string): string =>
+      source === "core" ? "the scene" : (this.registry.getMod(source)?.meta.name ?? source);
+    return this.registry.getMods().map((mod) => {
+      const id = mod.meta.id;
+      const commands = this.registry.commandsOf(id);
+      const keys = commands.map((c) => `${capOf(c)} ${c.label}`.trim()).join("  ");
+      const clash = conflicts.find((c) => c.commands.some((command) => command.source === id));
+      return {
+        name: mod.meta.name,
+        version: mod.meta.version,
+        ...(mod.meta.author === undefined ? {} : { author: mod.meta.author }),
+        description: mod.meta.description,
+        enabled: this.registry.isModEnabled(id),
+        ...(keys === "" ? {} : { keys }),
+        ...(clash === undefined ? {} : { conflict: conflictText(clash, nameOf) }),
+      };
+    });
   }
 }

@@ -17,7 +17,7 @@
  */
 import { Container, Graphics } from "pixi.js";
 import { TILES } from "../../landscape";
-import type { Mod, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModLayers, ModMetadata } from "../types";
 
 /** Sixteenths of a full reserve below which the bar shows (under a third: 0–4). */
 export const SHOW_BELOW = 5;
@@ -93,6 +93,15 @@ export class HealthBarsMod implements Mod {
       "Telemetry bars (Health, Stamina, Hunger, Thirst) in smart, always, or focused mode. Toggle mode with [H].",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "mode",
+      keys: ["h"],
+      label: "Bars",
+      help: "Health bars: smart, always, focused or off",
+      context: "scene",
+    },
+  ];
 
   /** Over the scene, in cells. */
   private readonly over = new Container();
@@ -306,7 +315,8 @@ export class HealthBarsMod implements Mod {
       } else {
         // Middle view or legacy single bar fallback
         const effectiveFill = legacyBar?.fill ?? stats.hunger;
-        const effectiveCol = legacyBar?.colour ?? (stats.health < 0.3 ? STATS_COLOURS.health : STATS_COLOURS.hunger);
+        const effectiveCol =
+          legacyBar?.colour ?? (stats.health < 0.3 ? STATS_COLOURS.health : STATS_COLOURS.hunger);
         const top = (Math.round(animal.y * tile) - size.lift) * px;
         const filled = Math.max(1, Math.round(size.width * effectiveFill)) * px;
 

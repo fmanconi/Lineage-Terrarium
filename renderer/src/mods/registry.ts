@@ -3,8 +3,12 @@
  * are on, and that state kept in local storage (`lineage_mods_state_v1`) as `{ id: on }`.
  * A mod the stored state does not know yet takes its `defaultEnabled`.
  */
+import { CommandRegistry, type CommandContext } from "../controls/registry";
 import { browserStorage, type StorageLike } from "../settings";
 import type { Mod, ModContext } from "./types";
+
+/** Where a key is offered to the mods when no context is named: the scene. */
+const SCENE: ReadonlySet<CommandContext> = new Set(["scene", "local-view"]);
 
 export const MODS_STORAGE_KEY = "lineage_mods_state_v1";
 
@@ -41,7 +45,11 @@ export class ModRegistry {
   private readonly state: Map<string, boolean>;
   private ctx: ModContext | null = null;
 
-  constructor(private readonly storage: StorageLike | null = browserStorage()) {
+  constructor(
+    private readonly storage: StorageLike | null = browserStorage(),
+    /** The scene's one registry of keys: each mod's `commands` are declared in it. */
+    readonly commands: CommandRegistry = new CommandRegistry(),
+  ) {
     this.state = loadState(storage);
   }
 
@@ -51,6 +59,17 @@ export class ModRegistry {
       throw new Error(`Mod "${mod.meta.id}" is already registered`);
     }
     this.mods.push(mod);
+    const id = mod.meta.id;
+    for (const { name, group, run, ...spec } of mod.commands ?? []) {
+      this.commands.register({
+        ...spec,
+        id: `${id}.${name}`,
+        group: group ?? "mods",
+        source: id,
+        run: run ?? ((e) => mod.onKey?.(e) === true),
+        active: () => this.ctx !== null && this.isModEnabled(id),
+      });
+    }
     if (this.ctx !== null) this.start(mod, this.ctx);
   }
 
@@ -98,9 +117,21 @@ export class ModRegistry {
     for (const mod of this.enabledMods()) mod.update?.(dtS, options);
   }
 
-  /** Offer a key to the enabled mods in order; `true` once one of them used it. */
-  dispatchKey(e: KeyboardEvent): boolean {
-    return this.enabledMods().some((mod) => mod.onKey?.(e) === true);
+  /**
+   * Offer a key to the enabled mods; `true` once one of them used it. First the commands
+   * the mods declared, in the order registered (`contexts`: where the scene is now), then
+   * the `onKey` of the mods that declare none.
+   */
+  dispatchKey(e: KeyboardEvent, contexts: ReadonlySet<CommandContext> = SCENE): boolean {
+    if (this.commands.dispatch(e, contexts, (command) => command.source !== "core")) return true;
+    return this.enabledMods().some(
+      (mod) => (mod.commands ?? []).length === 0 && mod.onKey?.(e) === true,
+    );
+  }
+
+  /** The keys a mod declared, as the registry holds them. */
+  commandsOf(id: string): ReturnType<CommandRegistry["all"]> {
+    return this.commands.all().filter((command) => command.source === id);
   }
 
   /** Offer a click to the enabled mods in order; `true` once one of them used it. */

@@ -12,7 +12,7 @@
  * Renderer-only: zero sim/ impact.
  */
 import type { StorageLike } from "../../settings";
-import type { Mod, ModContext, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModContext, ModMetadata } from "../types";
 
 export interface CameraBookmark {
   x: number;
@@ -30,6 +30,35 @@ export class ExplorerCctvMod implements Mod {
       "Manual camera controls (WASD/arrows/drag), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and Patrol mode.",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "pan",
+      keys: ["w", "a", "s", "d", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
+      cap: "WASD",
+      label: "Pan",
+      help: "CCTV: move the camera by hand (arrows too)",
+      group: "view",
+      context: "scene",
+    },
+    {
+      name: "visit",
+      keys: ["1", "2", "3", "4"],
+      cap: "1-4",
+      label: "Visit",
+      help: "CCTV: go to a saved place",
+      group: "view",
+      context: "scene",
+    },
+    {
+      name: "save",
+      keys: ["Shift+1", "Shift+2", "Shift+3", "Shift+4"],
+      cap: "Sh+1-4",
+      label: "Save",
+      help: "CCTV: save this place under 1 to 4",
+      group: "view",
+      context: "scene",
+    },
+  ];
 
   private enabled = false;
   private storage: StorageLike | null = null;
@@ -116,8 +145,10 @@ export class ExplorerCctvMod implements Mod {
     if (!this.enabled) return false;
 
     // Shift + 1..4 -> save CCTV preset
-    if (e.shiftKey && ["1", "2", "3", "4"].includes(e.key)) {
-      const slot = parseInt(e.key, 10);
+    // With Shift held a digit's `key` is its symbol (`!` on most layouts): read its place.
+    const shifted = /^Digit([1-4])$/.exec(e.code ?? "")?.[1] ?? e.key;
+    if (e.shiftKey && ["1", "2", "3", "4"].includes(shifted)) {
+      const slot = parseInt(shifted, 10);
       this.saveBookmark(slot, this.currentPos.x, this.currentPos.y);
       return true;
     }
