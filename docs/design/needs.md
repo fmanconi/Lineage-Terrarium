@@ -4,8 +4,9 @@
 > brain's water senses and the satiated rest (step 3, §13); the four genes and their costs
 > (step 4, §14); memory of places and travel, drought, groups and fights (step 5, §15). It
 > ships **off by default** (`[needs] enabled = false`): with it off every existing save and
-> every M2–M11 result stays as it is (N0, checked by hash). Not built yet: climate, the
-> renderer drawing the sim's groups and fights (step 6). N4 and N7 are not met (§14, §15).
+> every M2–M11 result stays as it is (N0, checked by hash). The renderer draws what the sim
+> says (§16): lakes and springs, hunger, thirst and drinking, the sim's groups and fights,
+> the satiated at rest. Not built yet: climate. N4 and N7 are not met (§14, §15).
 
 ## 1. Why
 
@@ -430,3 +431,25 @@ also means no fight can go on past it (N8 holds by construction; tested in
 **Cost**: about 530 ms per sim-day on the PC with the run alone (needs5-a, step 3 was
 about 700 on another load), 590–680 ms with three runs side by side; within M4.4's 600 ms
 alone. A two-year run of three seeds took 265 s alone.
+
+## 16. The renderer draws it (2026-11-12)
+
+What the owner saw (§1) and what the scene does now, with the needs on (details in
+`docs/design/renderer.md`, "The needs drawn"; decisions in ADR 0026):
+
+| Seen | Now |
+|---|---|
+| No water | Lakes and springs from the `land` message, drawn by the sea's painter in the three views; they shrink in a drought and fill after rain with each day's land |
+| No hunger or thirst | The hungry drawn thin, the thirsty panting, low, head hung; both slower. Drinkers walk to the shore and lap. Deaths of thirst go pale; the chronicle tells a species dying of thirst or hunger (`hardship`), the field guide counts them |
+| Packs not packs | The Packs and Rivals mod draws the sim's groups (a group turns and strolls as one round its middle, a settled group of four or more keeps a nest); nothing made up when the stream has groups |
+| Fights not fights | A sim fight: two ranks face to face, a stare, blows with sparks, the losers back off and limp while fleeing, the fallen fall |
+| Going round | Measured on simulated paths: straight sim walks are drawn straight; the strolls round a still anchor (8–9 a minute) are cut to about one for a resting animal (`resting` on the wire) |
+
+On the wire, all only with the needs on: `lakes`, `springs` (land); `water`, `drinking`,
+`fleeing`, `resting` (creatures). In the sim: a `drinking` flag not saved, and the
+chronicle's hardship count, saved only with the needs on (N0 unchanged; tested in
+`sim/tests/test_needs_drawn.py`).
+
+Limits seen in the frames: the sim's groups are small (2–3 members, up to 4 cells apart,
+N7), so most of the island has no group to draw and a group is drawn as spread as the sim
+has it; thirst is clearer moving (panting, slowness) than in a still.

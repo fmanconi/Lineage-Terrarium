@@ -1,8 +1,8 @@
 # 0026 — Needs: thirst beside hunger, as an extension that is off by default
 
 - **Status**: accepted in part: steps 2 and 3 built (2026-11-11), step 4 (the genes) built
-  (2026-11-12), step 5 (memory, drought, groups, fights) built (2026-11-12); climate and
-  the renderer's side of groups and fights still to come
+  (2026-11-12), step 5 (memory, drought, groups, fights) built (2026-11-12), the renderer
+  drawing water, needs, groups and fights built (2026-11-12); climate still to come
 - **Date**: 2026-11-11
 
 ## Context
@@ -131,3 +131,29 @@ Decided while building it (numbers in `docs/design/needs.md` §15):
    0–15% in groups of 3, against 40%): groups do not pay for themselves and GREGARIOUS
    drifts down. Stronger cohesion and a wider link were tried and did not reach the band;
    the bands were not moved. Making groups pay is a design choice left to the owner.
+
+## The renderer draws what the sim says, 2026-11-12
+
+Decided while building it (`docs/design/renderer.md`, "The needs drawn"):
+
+1. **The wire grows only with the needs on**: the land message's `lakes` (depth) and
+   `springs`; the creatures message's `water` (sixteenths), `drinking`, `fleeing` and
+   `resting`. The sim's fauna gains a `drinking` flag that is not saved (who drank in the
+   last tick), and `fleeing` reads the saved flight time: no state is added, no draw, and
+   with the needs off every message and save is as before.
+2. **Lakes are drawn as the sea's water** by lowering them in the heights the painters
+   read (`terrain/lakes.ts`), so one painter (CPU or GPU, cached as before) draws sea and
+   lakes alike in the three views, and walkers keep to lake shores as to the coast. The
+   cost: a lake sits in a hollow three cells wide, its rim sand and grass even among rock.
+3. **A need is shown in the body, not by an icon** (the owner left the choice): thin when
+   hungry, panting, low and head hung when thirsty, slower either way; drinking is drawn
+   as eating, at the shore. The chronicle tells a species dying of thirst or hunger (kind
+   `hardship`, counted per species only with the needs on, the count saved only then: N0
+   holds), the field guide counts them; the name card does not change with needs.
+4. **Groups and fights come from the sim** when the stream has them: the Packs and Rivals
+   mod makes no pack, nest, face-off or duel up then; a nest marks a settled group of four
+   or more. A fight is staged as two ranks face to face that trade blows; how long it is
+   drawn is the renderer's (the sim settles it in one tick).
+5. **Resting is drawn as standing**: measured, the renderer's strolls round a still anchor
+   (8–9 a minute) were the going round left once the sim rested its satiated; a resting
+   animal strolls about once a minute.
