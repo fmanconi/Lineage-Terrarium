@@ -118,6 +118,7 @@ import { createFrameCap } from "./framecap";
 import { PipChrome } from "./pip";
 import { restoreDesktopPrefs } from "./prefs";
 import { KeyBar } from "./keybar";
+import { isDesktopPage, pointerCursor } from "./controls/pointer";
 import { ChristmasMod } from "./mods/builtin/christmas";
 import { DashboardButtonsMod, type KeyBarOptions } from "./mods/builtin/dashboard-buttons";
 import {
@@ -356,8 +357,21 @@ async function start(): Promise<void> {
   frame.style.position = "absolute";
   frame.style.overflow = "hidden";
   document.body.appendChild(frame);
-  // No pointer on the desk (the owner, on the board: the kiosk showed it).
-  if (KIOSK && !desktop) document.documentElement.style.cursor = "none";
+  // No pointer on the desk (the owner, on the board: the kiosk showed it), but one as soon
+  // as a mouse moves, and always in the desktop app (`controls/pointer.ts`).
+  let pointerMovedAt = -Infinity;
+  const applyPointer = (overlayOpen: boolean): void => {
+    const want = pointerCursor({
+      kiosk: KIOSK,
+      desktop: desktop || isDesktopPage(params, window),
+      overlayOpen,
+      sinceMoveS: (performance.now() - pointerMovedAt) / 1000,
+    });
+    if (document.documentElement.style.cursor !== want) {
+      document.documentElement.style.cursor = want;
+    }
+  };
+  applyPointer(false);
   const canvas = app.canvas;
   canvas.style.imageRendering = "pixelated";
   canvas.style.position = "absolute";
@@ -1001,6 +1015,7 @@ async function start(): Promise<void> {
 
   let lastPtr = { x: -1, y: -1 };
   window.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") pointerMovedAt = performance.now();
     if (Math.hypot(event.clientX - lastPtr.x, event.clientY - lastPtr.y) < 3) return;
     lastPtr = { x: event.clientX, y: event.clientY };
     if (!automatedRun) {
@@ -1424,12 +1439,7 @@ async function start(): Promise<void> {
             ]
           : rawLamp;
 
-    if (KIOSK && !desktop) {
-      const wantCursor = fieldGuide.open || modMenu.isOpen() ? "default" : "none";
-      if (document.documentElement.style.cursor !== wantCursor) {
-        document.documentElement.style.cursor = wantCursor;
-      }
-    }
+    applyPointer(fieldGuide.open || modMenu.isOpen());
 
     PROBE.enter("overlays");
     captions.update(dtS, lamp);
