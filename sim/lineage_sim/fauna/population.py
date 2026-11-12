@@ -824,6 +824,8 @@ class Fauna:
             self._positions, steering, body, in_water, hours, self._shape
         )
         self._apart = None
+        if self._needs is not None and self._needs.terrain_cost:
+            travelled = (travelled * self._terrain_effort()).astype(np.float32)
         burnt = creature.upkeep(
             cfg,
             self._genes,
@@ -888,6 +890,20 @@ class Fauna:
         self._idle_h = self._idle_h + np.float32(hours)
 
     # -- needs (ADR 0026): thirst and the satiated rest --
+
+    def _terrain_effort(self) -> NDArray[np.float32]:
+        """How hard the ground underfoot is for each creature (phase 9): the slope and the
+        forest density of its cell, through its body."""
+        needs = self._needs
+        assert needs is not None
+        rows, columns = creature.cells_of(self._positions, self._shape)
+        slope = np.minimum(self._terrain.slope[rows, columns] / np.float32(needs.slope_scale), 1.0)
+        density = np.minimum(
+            self._flora.biomass[rows, columns]
+            / np.float32(self._flora.config.closed_canopy_biomass),
+            1.0,
+        )
+        return creature.terrain_effort(needs, self._genes, slope, density)
 
     def _water_field_cells(self) -> int:
         """How far the map of the nearest water reaches (cells): the longest sense range,

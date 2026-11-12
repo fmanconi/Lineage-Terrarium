@@ -517,6 +517,8 @@ class Terrain:
         self._needs = needs
         # Lakes and springs (ADR 0026), derived from the height on request; None = stale.
         self._water: tuple[Mask, NDArray[np.int64]] | None = None
+        # Height change per cell (phase 9), derived from the height on request.
+        self._slope: Grid | None = None
         # The nearest fresh water of every cell (`nearest_water`), for the water it was read
         # from: (that water, out to how many cells, rows, columns).
         self._reach: tuple[object, int, NDArray[np.int32], NDArray[np.int32]] | None = None
@@ -581,6 +583,15 @@ class Terrain:
     def hotspots(self) -> NDArray[np.float64]:
         """Rows of (x, y, vx, vy, radius, rate per year, remaining years)."""
         return self._hotspots
+
+    @property
+    def slope(self) -> Grid:
+        """Height change per cell, the length of the height's gradient (needs, phase 9)."""
+        slope = self._slope
+        if slope is None:
+            rows, columns = np.gradient(self._height.astype(np.float32))
+            slope = self._slope = np.hypot(rows, columns).astype(_F)
+        return slope
 
     @property
     def lakes(self) -> Mask:
@@ -677,6 +688,7 @@ class Terrain:
             self._cfg, self._geo, self._height, self._fertility, x, y, radius, depth
         )
         self._water = None
+        self._slope = None
         outputs: list[OutputEvent] = [CraterFormed(t_ms, x, y, radius, depth)]
         return outputs + self._relabel(t_ms)
 
@@ -725,6 +737,7 @@ class Terrain:
 
         self._height, self._fertility = height, fertility
         self._water = None
+        self._slope = None
         self._read_drought()
         outputs += self._relabel(ctx.t_ms)
         return outputs
@@ -773,6 +786,7 @@ class Terrain:
         """Rebuild everything derived from the persisted fields."""
         cfg = self._cfg
         self._water = None
+        self._slope = None
         self._continents = continent_fields(cfg, self._continent_seeds)
         self._roughness = wave_noise(
             Generator(PCG64(self._roughness_seed)),

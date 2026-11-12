@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from lineage_sim.config import FaunaConfig
+from lineage_sim.config import FaunaConfig, NeedsConfig
 from lineage_sim.fauna.brain import SENSE_COUNT, Sense, Senses
 from lineage_sim.fauna.genome import Gene, Genes
 from lineage_sim.fauna.phenotype import Phenotype
@@ -280,6 +280,22 @@ def upkeep(
     return ((resting + drowning) * np.float32(hours) + body.move_cost * travelled).astype(
         np.float32
     )
+
+
+def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Values) -> Values:
+    """How much harder than on flat bare ground a step is for each creature (>= 1, phase 9):
+    ``slope`` and forest ``density`` are the underfoot cells' values in [0, 1]. The body is
+    what decides, with no gene of its own: size, armour and swimming make a slope hard, legs
+    make it easier; a big body is hindered by a forest and a small one slips through."""
+    size = genes[:, Gene.SIZE]
+    climb = (
+        (0.4 + needs.climb_size * size + needs.climb_armour * genes[:, Gene.ARMOUR])
+        * (1.0 + needs.climb_aquatic * genes[:, Gene.AQUATIC])
+        * (1.0 - needs.climb_limbs * genes[:, Gene.LIMBS])
+    )
+    bulk = needs.bulk_floor + needs.bulk_size * size
+    effort = 1.0 + needs.slope_cost * slope * climb + needs.forest_cost * density * bulk
+    return effort.astype(np.float32)
 
 
 def reach(cfg: FaunaConfig, mass: Values) -> Values:
