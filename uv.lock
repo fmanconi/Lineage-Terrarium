@@ -217,12 +217,14 @@ version = "0.0.0"
 source = { editable = "server" }
 dependencies = [
     { name = "lineage-sim" },
+    { name = "pillow" },
     { name = "websockets" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "lineage-sim", editable = "sim" },
+    { name = "pillow", specifier = ">=10" },
     { name = "websockets", specifier = ">=13" },
 ]
 

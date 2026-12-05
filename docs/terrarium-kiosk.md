@@ -135,7 +135,7 @@ installed for mDNS) and the Windows viewer finds it by itself:
 
 ```powershell
 .\deploy\windows-sync.ps1            # tries terrarium.local, then terrarium
-.\deploy\windows-sync.ps1 -ServerHost 192.168.1.50 -Fullscreen
+.\deploy\windows-sync.ps1 -ServerHost <server-address> -Fullscreen
 ```
 
 **Who can reach it.** The port has no password: anyone on your LAN (or your tailnet) can
@@ -161,6 +161,14 @@ systemctl --user restart lineage-terrarium-server.service lineage-terrarium-kios
 Or let the machine do it: `deploy/terrarium-update.sh` looks for new commits every two
 minutes and, when there are, pulls them, rebuilds what changed and restarts the server and
 the kiosk.
+
+**This is optional, and it has a price.** The updater runs whatever `origin/main` holds,
+within two minutes of each push: `uv sync`, `npm run build:kiosk` (so the repository's npm
+scripts and dependencies too) and the new Python code of the server, all with your user's
+rights. Whoever can push to that branch, or takes over the account that can, runs code on
+every machine that installed the timer. Install it only on a machine you accept that for,
+and only from a repository you trust (your own fork, for one). The manual update above
+has no such effect: you read what you pull.
 
 ```bash
 cp deploy/lineage-terrarium-autoupdate.{service,timer} ~/.config/systemd/user/

@@ -5,6 +5,9 @@ description = "Runs the Lineage sim in real time on the device: persistence, sta
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "lineage-sim",
+    # tray.py draws the tray icon with Pillow and imports it when the module loads; the
+    # version is the one `tools` already asks for, so the lock does not move.
+    "pillow>=10",
     "websockets>=13",
 ]
 

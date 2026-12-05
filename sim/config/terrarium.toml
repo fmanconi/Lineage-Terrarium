@@ -1,9 +1,17 @@
 # Lineage: Terrarium configuration: the continuous screensaver / kiosk (ADR 0025).
 #
-# The same island as `default.toml`, with one change: daylight follows the real sun
-# ([presence] solar_cycle = true), so the screen is bright by day and a dim moonlit blue at
-# night, with no presence sensor needed. Set latitude and longitude in [presence] to your
-# own place. Used by `deploy/terrarium-kiosk.sh` and `lineage-terrarium-server.service`;
+# A copy of `default.toml` with four differences (a test checks this list):
+#   [presence] solar_cycle = true  daylight follows the real sun, so the screen is bright by
+#                                  day and a dim moonlit blue at night, with no presence
+#                                  sensor needed. Set latitude and longitude in [presence]
+#                                  to your own place.
+#   [fauna] population_cap = 250   (default.toml: 200) room for a larger herd on a big screen.
+#   [fauna] mass_min = 0.08        (default.toml: 0.25) smaller bodies are possible,
+#   [fauna] mass_max = 32.0        (default.toml: 16.0) and larger ones.
+# It has no [needs] section, so the needs are off. M11's bands were measured on
+# `default.toml`, not on this island. This file is a whole copy: a later change to
+# `default.toml` does not reach it by itself.
+# Used by `deploy/terrarium-kiosk.sh` and `lineage-terrarium-server.service`;
 # guide in `docs/terrarium-kiosk.md`.
 #
 # Every tunable of the simulation lives here (CLAUDE.md §4.5). Each key carries a comment

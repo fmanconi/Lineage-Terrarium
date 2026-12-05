@@ -25,11 +25,11 @@ fi
 
 $PYTHON_BIN -c "from lineage_server.tray import create_tray_icon_image; img = create_tray_icon_image(size=256); img.save('$ICON_DIR/lineage-terrarium.png')" || true
 
-CAT <<EOF > "$APPS_DIR/lineage-terrarium.desktop"
+cat <<EOF > "$APPS_DIR/lineage-terrarium.desktop"
 [Desktop Entry]
 Name=Lineage: Terrarium
 Comment=Idle Biological Evolution Simulator & Desktop Biome Companion
-Exec=$REPO_DIR/deploy/terrarium-launcher.sh
+Exec="$REPO_DIR/deploy/terrarium-launcher.sh"
 Icon=lineage-terrarium
 Terminal=false
 Type=Application
