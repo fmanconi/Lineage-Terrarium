@@ -204,6 +204,24 @@ describe("Data Overlays Mod", () => {
     expect(heatmapSystem.sampleIntensity(10, 10)).toBe(0);
   });
 
+  it("ignores animals off the map and copes with none", () => {
+    heatmapSystem.recordFauna([], 64, 64, 0.1);
+    heatmapSystem.recordFauna(
+      [
+        { x: -3, y: 5 },
+        { x: 64, y: 5 },
+        { x: 5, y: 640 },
+      ],
+      64,
+      64,
+      0.1,
+    );
+    heatmapSystem.mode = "fauna";
+    for (let gy = 0; gy < HEATMAP_GRID_SIZE; gy++)
+      for (let gx = 0; gx < HEATMAP_GRID_SIZE; gx++)
+        expect(heatmapSystem.sampleIntensity(gx, gy)).toBe(0);
+  });
+
   it("declares a key no other built-in mod uses, and says so in its help", () => {
     const mod = new EcoHeatmapMod();
     expect(mod.commands[0]?.keys).toEqual(["o"]);
