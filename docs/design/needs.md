@@ -556,7 +556,7 @@ needs on from the launcher").
   island is evolved the launcher stays open and says so, closing on the first save. The game
   window's title ends in "· needs on".
 
-**Measured on the owner's PC (legion).** Building a needs island, 570 days: 212 s, 219 s, 243 s
+**Measured on a desktop PC.** Building a needs island, 570 days: 212 s, 219 s, 243 s
 and 182 s on four seeds (215, 192, 195 and 147 creatures; 11 to 16 species alive), 30–60 s of it
 land and plants; through the desktop app's own code, alone on the machine, 357 s (174 creatures,
 14 species): the creatures' part runs from 124 s to 299 s by island. Hence "3 to 6 minutes" in

@@ -9,6 +9,10 @@
 #  3. restart the simulation server, if sim/, server/ or device/ changed (it saves
 #     the world on SIGTERM before it stops)
 #  4. restart the kiosk, or reload its page, if the renderer was rebuilt
+#
+# WARNING: this runs the code of every new commit on origin/main (uv sync, npm scripts,
+# the server) within two minutes of a push, with your user's rights. Use it only on a
+# repository you trust; see docs/terrarium-kiosk.md, section 9.
 # ==============================================================================
 
 set -euo pipefail

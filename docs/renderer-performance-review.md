@@ -372,7 +372,7 @@ profile, print self and inclusive time:
 // node prof.mjs "<query>" <label> [throttle=21] [seconds=8] [settleS=25]
 import { createRequire } from "node:module";
 import fs from "node:fs";
-const require = createRequire("/home/elechim/Lineage-r5/renderer/package.json");
+const require = createRequire(`${process.env.HOME}/Lineage-r5/renderer/package.json`);
 const { chromium } = require("@playwright/test");
 const [, , query, label, throttle = "21", seconds = "8", settleS = "25"] = process.argv;
 const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
