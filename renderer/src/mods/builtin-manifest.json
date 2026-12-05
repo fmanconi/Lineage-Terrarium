@@ -50,7 +50,7 @@
   {
     "id": "eco-heatmap",
     "name": "Data Overlays",
-    "description": "Maps over the scene of plant cover, animal numbers and grazing.",
+    "description": "Maps over the scene of plant cover, animal numbers and where animals have been.",
     "default": false
   },
   {

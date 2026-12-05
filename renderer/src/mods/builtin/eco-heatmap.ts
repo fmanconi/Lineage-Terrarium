@@ -5,11 +5,11 @@
  * Allows switching between specialized diagnostic density maps:
  *   - Flora: plant biomass on land, from the land message (`options.land`).
  *   - Fauna: Animal population distribution, swarm clustering and herd density.
- *   - Activity: Cumulative grazing, browsing and migratory transit hotspots.
+ *   - Activity: where animals have been lately (time spent in each cell, fading in minutes).
  *
  * Hotkey:
- *   - Pressing [E] cycles: FLORA -> FAUNA -> ACTIVITY -> OFF -> FLORA (not [H], which the
- *     field guide's readers reach for).
+ *   - Pressing [O] cycles: FLORA -> FAUNA -> ACTIVITY -> OFF -> FLORA ([E] is Fauna Analyst's,
+ *     [H] the health bars').
  *   - Toggling in the Mod Menu [M] enables/disables the diagnostic layer.
  *
  * Drawn as a translucent grid over the island (`layers.over`, in cells) and a badge with
@@ -35,6 +35,9 @@ export const HEATMAP_TITLES: Record<HeatmapMode, string> = {
 };
 
 export const HEATMAP_GRID_SIZE = 64;
+/** Activity gained a second by a cell an animal stands in, and lost a second by every cell. */
+export const ACTIVITY_GAIN_PER_S = 0.1;
+export const ACTIVITY_DECAY_PER_S = 0.005;
 
 // Palette gradients (4 steps: 0.0 -> 0.33 -> 0.66 -> 1.0)
 export const FLORA_GRADIENT = [0x1a3826, 0x2e7d32, 0x4caf50, 0xa5d6a7]; // Deep evergreen -> bright lush emerald
@@ -71,28 +74,6 @@ export class HeatmapSystem {
     return this.mode;
   }
 
-  setFloraFromWorld(
-    cells: readonly number[] | Float32Array,
-    worldWidth: number,
-    worldHeight: number,
-  ): void {
-    if (cells.length === 0) return;
-    this.floraGrid.fill(0);
-
-    const scaleX = worldWidth / HEATMAP_GRID_SIZE;
-    const scaleY = worldHeight / HEATMAP_GRID_SIZE;
-
-    for (let gy = 0; gy < HEATMAP_GRID_SIZE; gy++) {
-      for (let gx = 0; gx < HEATMAP_GRID_SIZE; gx++) {
-        const wx = Math.floor(gx * scaleX);
-        const wy = Math.floor(gy * scaleY);
-        const wIdx = wy * worldWidth + wx;
-        const val = cells[wIdx] ?? 0;
-        this.floraGrid[gy * HEATMAP_GRID_SIZE + gx] = Math.min(1.0, val);
-      }
-    }
-  }
-
   /** The flora grid as the mean plant biomass (0–1) over the cells under each grid cell. */
   setFloraFromLand(
     land: Pick<Land, "width" | "height" | "heights" | "seaLevel" | "biomass">,
@@ -120,10 +101,12 @@ export class HeatmapSystem {
     }
   }
 
+  /** `dtS`: the seconds this frame stands for, so that the activity does not follow the fps. */
   recordFauna(
     animals: readonly { x: number; y: number }[],
     worldWidth = 64,
     worldHeight = 64,
+    dtS = 0.5,
   ): void {
     // Fauna grid is instantaneous density with fast decay
     this.faunaGrid.fill(0);
@@ -139,7 +122,10 @@ export class HeatmapSystem {
         this.faunaGrid[idx] = Math.min(1.0, (this.faunaGrid[idx] ?? 0) + 0.35);
 
         // Also accumulate long-term activity
-        this.activityGrid[idx] = Math.min(1.0, (this.activityGrid[idx] ?? 0) + 0.05);
+        this.activityGrid[idx] = Math.min(
+          1.0,
+          (this.activityGrid[idx] ?? 0) + ACTIVITY_GAIN_PER_S * dtS,
+        );
 
         // Spread slightly to neighboring cells for smooth kernel
         for (let dy = -1; dy <= 1; dy++) {
@@ -160,7 +146,7 @@ export class HeatmapSystem {
   update(dtS: number): void {
     if (dtS <= 0) return;
     // Slow decay on long-term activity hotspots
-    const decay = dtS * 0.005;
+    const decay = dtS * ACTIVITY_DECAY_PER_S;
     for (let i = 0; i < this.activityGrid.length; i++) {
       const current = this.activityGrid[i] ?? 0;
       if (current > 0) {
@@ -247,15 +233,15 @@ export class EcoHeatmapMod implements Mod {
     id: "eco-heatmap",
     name: "Data Overlays",
     version: "1.0.0",
-    description: "Maps over the scene of plant cover, animal numbers and grazing.",
+    description: "Maps over the scene of plant cover, animal numbers and where animals have been.",
     defaultEnabled: false,
   };
   readonly commands: readonly ModCommand[] = [
     {
       name: "mode",
-      keys: ["e"],
+      keys: ["o"],
       label: "Overlay",
-      help: "Data Overlays: next map (plant cover, animals, grazing, off)",
+      help: "Data Overlays: next map (plant cover, animals, where they have been, off)",
       context: "scene",
     },
   ];
@@ -292,6 +278,12 @@ export class EcoHeatmapMod implements Mod {
     this.enabled = false;
     setHeatmapActive(false);
     this.show(false);
+    // What it learnt while on is stale when it comes back: old hotspots, the old land.
+    heatmapSystem.reset();
+    this.floraLand = null;
+    this.badgeMode = null;
+    this.grid.clear();
+    this.badge.clear();
   }
 
   isEnabled(): boolean {
@@ -301,9 +293,8 @@ export class EcoHeatmapMod implements Mod {
   onKey(e: KeyboardEvent): boolean {
     if (!this.enabled) return false;
 
-    // Press [E] or [e] to cycle modes ([h] is the field guide's); "off" hides the overlay,
-    // the next press brings it back.
-    if (e.key === "e" || e.key === "E") {
+    // Press [O] to cycle modes; "off" hides the overlay, the next press brings it back.
+    if (e.key === "o" || e.key === "O") {
       const nextMode = heatmapSystem.cycleMode();
       setHeatmapActive(nextMode !== "off");
       this.sinceDrawS = Infinity;
@@ -338,6 +329,7 @@ export class EcoHeatmapMod implements Mod {
         options.animals as { x: number; y: number }[],
         this.worldWidth,
         this.worldHeight,
+        dtS,
       );
     }
 
