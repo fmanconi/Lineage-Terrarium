@@ -57,7 +57,7 @@ menu is open), `pip` (the desktop app's floating miniature).
 | CCTV | W A S D, arrows | Move the camera by hand | scene |
 | | 1–4 | Go to a saved place | scene |
 | | Shift+1–4 | Save this place | scene |
-| Close Zoom | Z | 1x, 2x, 3x on the animal followed | local view |
+| Close Zoom | Z | 1x to 4x on the animal followed | local view |
 | Health bars | H | Smart, always or focused | scene |
 | Ant Colonies | I | Show or hide the scent trails | scene |
 | Data Overlays | O | Next map (cover, animals, where they have been, off) | scene |
