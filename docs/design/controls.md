@@ -58,7 +58,7 @@ menu is open), `pip` (the desktop app's floating miniature).
 | | 1–4 | Go to a saved place | scene |
 | | Shift+1–4 | Save this place | scene |
 | Close Zoom | Z | 1x, 2x, 3x on the animal followed | local view |
-| Health bars | H | Smart, always, focused or off | scene |
+| Health bars | H | Smart, always or focused | scene |
 | Ant Colonies | I | Show or hide the scent trails | scene |
 | Data Overlays | E | Next map (cover, animals, grazing, off) | scene |
 | Fauna Analyst | E | Next diagnostic layer | scene |

@@ -38,7 +38,7 @@
   {
     "id": "health-bars",
     "name": "Health & Stats Bars",
-    "description": "Telemetry bars (Health, Stamina, Hunger, Thirst) in smart, always, or focused mode. Toggle mode with [H].",
+    "description": "Bars over the animals (hunger, health, stamina, thirst) in smart, always or focused mode, with [H]. Hunger is the simulation's energy; the others are drawn from what the animal does, not simulated.",
     "default": true
   },
   {
