@@ -1215,6 +1215,7 @@ export class Herd {
         torpid: this.roster.torpid.has(id),
         ...(energy === undefined ? {} : { energy }),
         ...(layer.fighting(slot) ? { fighting: true } : {}),
+        ...(this.roster.young.has(id) ? { young: true } : {}),
       });
     }
     this.subjectsKept = subjects;

@@ -101,6 +101,8 @@ export interface Subject {
   energy?: number;
   /** In a fight now: a face-off between packs, backing away from one, or a hunt. */
   fighting?: boolean;
+  /** Not yet of age (the stream's `young`); set only when true. */
+  young?: boolean;
 }
 
 /** What the director reads of the scene each frame. */
