@@ -5,4 +5,4 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/Lineage-Smerdino
-ExecStart=%h/Lineage-Smerdino/deploy/smerdino-update.sh
+ExecStart=%h/Lineage-Smerdino/deploy/legacy/smerdino-update.sh
