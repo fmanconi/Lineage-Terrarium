@@ -1,6 +1,8 @@
 // A sample user mod (mods/README.md): plain JavaScript, loaded by the renderer at run time
 // from /user-mods/sample-banner/index.js. It conforms to the Mod interface of
-// renderer/src/mods/types.ts: metadata, init, enable, disable, isEnabled.
+// renderer/src/mods/types.ts: metadata, init, enable, disable, isEnabled (and dispose).
+// To draw on the scene itself, build `layers` from the classes in `ctx.pixi` (Container,
+// Graphics, Sprite, Texture): a copy of Pixi of its own would not mix with the scene's.
 
 export default class SampleBannerMod {
   meta = {
@@ -46,5 +48,11 @@ export default class SampleBannerMod {
 
   isEnabled() {
     return this.#enabled;
+  }
+
+  // Called when the page closes: take out what init put in the page.
+  dispose() {
+    this.#banner?.remove();
+    this.#banner = null;
   }
 }
