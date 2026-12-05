@@ -1,10 +1,12 @@
 """Hygiene of what ships beside the code: deploy scripts and units, the kiosk config,
 the licence notice. Cheap checks that keep the files honest (no wall clock, no network)."""
 
+import ast
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -158,6 +160,44 @@ def test_autoupdate_guide_warns_that_it_runs_pushed_code() -> None:
     assert "This is optional, and it has a price" in guide
     script = (DEPLOY / "terrarium-update.sh").read_text(encoding="utf-8")
     assert "WARNING: this runs the code of every new commit" in script
+
+
+def test_server_declares_the_third_party_packages_it_imports_at_load() -> None:
+    """tray.py imports Pillow when the module loads; it must not rest on `tools` bringing it.
+    pywebview and pystray are imported inside functions, only for the desktop window."""
+    pyproject = tomllib.loads((REPO_ROOT / "server" / "pyproject.toml").read_text("utf-8"))
+    declared = {
+        re.split(r"[<>=!~\[ ;]", dep, maxsplit=1)[0].lower().replace("_", "-")
+        for dep in pyproject["project"]["dependencies"]
+    }
+    # Import name -> distribution name; numpy comes through lineage-sim, the workspace
+    # packages through the workspace.
+    distribution = {"PIL": "pillow", "numpy": "numpy", "websockets": "websockets"}
+    workspace = {"lineage_server", "lineage_sim", "lineage_device"}
+    transitive = {"numpy"}
+    needed: dict[str, str] = {}
+    for path in sorted((REPO_ROOT / "server" / "lineage_server").rglob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module.split(".")[0]]
+            else:
+                continue
+            for name in names:
+                if name not in sys.stdlib_module_names and name not in workspace:
+                    needed[name] = path.name
+    assert set(needed) <= set(distribution), f"unmapped imports: {needed}"
+    missing = {
+        needed[name]: distribution[name]
+        for name in needed
+        if distribution[name] not in declared and name not in transitive
+    }
+    assert missing == {}
+
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    entry = next(pkg for pkg in lock["package"] if pkg["name"] == "lineage-server")
+    assert {dep["name"] for dep in entry["dependencies"]} >= declared
 
 
 def test_terrarium_config_differs_from_default_only_as_its_header_says() -> None:
