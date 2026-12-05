@@ -74,7 +74,9 @@ describe("Footprints and Trails Mod", () => {
     expect(trailSystem.getWear(0, 5)).toBe(0);
   });
 
-  it("spawns grazing marks when animals graze", () => {
+  // The scene's animals (`Subject`) carry no `grazing` yet, so in the real scene none is made;
+  // the mark is there for the day the herd says who is grazing (see DECISIONI.md).
+  it("spawns a grazing mark for an animal that is told to graze", () => {
     setTrailsActive(true);
     trailSystem.observe([{ id: 1, x: 15, y: 15, grazing: true }]);
     expect(trailSystem.getGrazingMarks().length).toBe(1);
@@ -115,6 +117,71 @@ describe("Footprints and Trails Mod", () => {
     expect(trailSystem.getFootprints().length).toBe(0);
   });
 
+  it("leaves no print for a place off the map, and does not read the next row's cell", () => {
+    const mod = new FootprintsTrailsMod();
+    mod.enable();
+    // Land everywhere: column 0 of the next row (what x = 64 used to read) is land too.
+    const size = 64;
+    const land = {
+      width: size,
+      height: size,
+      heights: new Float32Array(size * size).fill(0.6),
+      seaLevel: 0.3,
+    };
+    mod.update(0.1, { land, tile: 32, view: "local", animals: [{ id: 3, x: 64.2, y: 5 }] });
+    mod.update(0.1, { land, tile: 32, view: "local", animals: [{ id: 3, x: 64.7, y: 5 }] });
+    expect(trailSystem.getFootprints().length).toBe(0);
+    // The same walk inside the map leaves a print.
+    mod.update(0.1, { land, tile: 32, view: "local", animals: [{ id: 4, x: 30.2, y: 5 }] });
+    mod.update(0.1, { land, tile: 32, view: "local", animals: [{ id: 4, x: 30.7, y: 5 }] });
+    expect(trailSystem.getFootprints().length).toBe(1);
+  });
+
+  it("starts a new continent unworn even at the same size, but not a day's change of land", () => {
+    const mod = new FootprintsTrailsMod();
+    mod.enable();
+    const size = 64;
+    const make = (island: (x: number, y: number) => boolean): ReturnType<typeof landOf> => {
+      const heights = new Float32Array(size * size);
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) heights[y * size + x] = island(x, y) ? 0.7 : 0.1;
+      return { width: size, height: size, heights, seaLevel: 0.3 };
+    };
+    const west = make((x) => x < 40);
+    mod.update(0.1, { land: west, tile: 32, view: "local", animals: [] });
+    trailSystem.addWear(10, 10, 12);
+    // A day later: a coast moved by a few cells, the same land message otherwise.
+    mod.update(0.1, { land: make((x) => x < 41), tile: 32, view: "local", animals: [] });
+    expect(trailSystem.getWear(10, 10)).toBeGreaterThan(11);
+    // An apocalypse: another continent, the same 64 × 64.
+    mod.update(0.1, { land: make((x) => x >= 24), tile: 32, view: "local", animals: [] });
+    expect(trailSystem.getWear(10, 10)).toBe(0);
+  });
+
+  it("heals a fully worn cell in about 50 minutes, whatever the frame length", () => {
+    for (const dt of [1 / 30, 1 / 60]) {
+      trailSystem.reset();
+      trailSystem.addWear(15, 15, 30);
+      // 49 minutes: still worn; at 51: healed
+      const run = (seconds: number): void => {
+        for (let t = 0; t < seconds; t += dt) trailSystem.update(dt, 0);
+      };
+      run(49 * 60);
+      expect(trailSystem.getWear(15, 15)).toBeGreaterThan(0.5);
+      run(2 * 60);
+      expect(trailSystem.getWear(15, 15)).toBe(0);
+    }
+  });
+
+  it("does not pass over the grid, nor call for a redraw, while nothing is worn", () => {
+    trailSystem.reset();
+    const before = trailSystem.wearVersion;
+    for (let k = 0; k < 100; k++) trailSystem.update(0.1, 0);
+    expect(trailSystem.wearVersion).toBe(before);
+    trailSystem.addWear(3, 3, 1);
+    expect(trailSystem.wearVersion).toBeGreaterThan(before);
+  });
+
   it("accumulates wear on repeated traffic to form beaten paths", () => {
     const mod = new FootprintsTrailsMod();
     mod.enable();
@@ -133,7 +200,7 @@ describe("Footprints and Trails Mod", () => {
     const mod = new FootprintsTrailsMod();
     mod.enable();
 
-    trailSystem.addFootprint(10, 10, 0, 1);
+    trailSystem.addFootprint(10, 10);
     expect(trailSystem.getFootprints().length).toBe(1);
 
     // After 5 seconds, the footprint exceeds TTL and is purged

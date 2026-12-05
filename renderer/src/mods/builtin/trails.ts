@@ -8,7 +8,9 @@
  * 2. Beaten Paths: Repeated animal transit on grassland/soil wears down vegetation, creating
  *    visible dirt trails that connect common grazing and watering areas.
  * 3. Rain & Regrowth: Heavy rain accelerates trail erosion, while natural plant succession
- *    slowly reclaims abandoned trails.
+ *    slowly reclaims abandoned trails (a fully worn cell heals in about 50 minutes dry).
+ * 4. Grazing marks: drawn for an animal that comes with `grazing: true`; the scene's
+ *    animals (`Subject`) do not carry it yet, so none shows in the real scene.
  *
  * Drawn on the ground of the view shown (`layers.ground`, in cells), under its plants and
  * animals: the paths as worn soil, the prints as single art pixels that fade.
@@ -36,15 +38,24 @@ export const TRAIL_REDRAW_S = 0.5;
 /** Bare trodden soil, and the darker earth of a fresh print. */
 export const TRAIL_COLOUR = 0x9a7a52;
 export const FOOTPRINT_COLOUR = 0x5a4430;
+/** Wear healed a second in dry weather, and the extra a second under full rain. */
+export const WEAR_HEAL_PER_S = 0.01;
+export const WEAR_RAIN_WASH_PER_S = 0.08;
+/** The wear is healed in steps of this many seconds (a pass over the whole grid each). */
+export const WEAR_DECAY_STEP_S = 0.5;
+/**
+ * A new land whose land and sea differ from the last one's at more than this share of the
+ * sampled places is another world (a day's terrain drift moves a few percent).
+ */
+export const NEW_WORLD_SHARE = 0.25;
+const WORLD_SAMPLES = 24;
 
 export interface Footprint {
   id: number;
   x: number;
   y: number;
-  heading: number;
   ageS: number;
   maxAgeS: number;
-  side: -1 | 1; // Left or right step
 }
 
 export interface GrazingMark {
@@ -73,12 +84,49 @@ export class TrailSystem {
   private readonly grazingMarks: GrazingMark[] = [];
   private lastPositions = new Map<number, { x: number; y: number; stepCount: number }>();
   private nextFootprintId = 1;
+  /** Counts every change of the wear, so that a drawing of it knows it is out of date. */
+  wearVersion = 0;
+  private anyWear = false;
+  private decayAccS = 0;
+  private pendingHeal = 0;
+  /** Land (1) or sea (0) at a grid of places of the last land seen: a world's fingerprint. */
+  private landPrint: Uint8Array | null = null;
 
   reset(): void {
     this.wear.fill(0);
     this.footprints.length = 0;
     this.grazingMarks.length = 0;
     this.lastPositions.clear();
+    this.anyWear = false;
+    this.decayAccS = 0;
+    this.pendingHeal = 0;
+    this.landPrint = null;
+    this.wearVersion++;
+  }
+
+  /**
+   * Tell it the land now drawn: its size, and whether it is the same world as the last one.
+   * A new continent (after an apocalypse) starts unworn, even at the same size; the land that
+   * comes each day, a little changed, does not.
+   */
+  noteLand(land: Pick<Land, "width" | "height" | "heights" | "seaLevel">): void {
+    this.resize(land.width, land.height);
+    const print = new Uint8Array(WORLD_SAMPLES * WORLD_SAMPLES);
+    for (let j = 0; j < WORLD_SAMPLES; j++) {
+      const y = Math.floor(((j + 0.5) * land.height) / WORLD_SAMPLES);
+      for (let i = 0; i < WORLD_SAMPLES; i++) {
+        const x = Math.floor(((i + 0.5) * land.width) / WORLD_SAMPLES);
+        const high = (land.heights[y * land.width + x] ?? 0) > land.seaLevel;
+        print[j * WORLD_SAMPLES + i] = high ? 1 : 0;
+      }
+    }
+    const before = this.landPrint;
+    if (before !== null) {
+      let differing = 0;
+      for (let k = 0; k < print.length; k++) if (print[k] !== before[k]) differing++;
+      if (differing / print.length > NEW_WORLD_SHARE) this.reset();
+    }
+    this.landPrint = print;
   }
 
   addGrazingMark(x: number, y: number, maxAgeS = 180): void {
@@ -147,7 +195,7 @@ export class TrailSystem {
         const fx = animal.x + Math.cos(perp) * offset;
         const fy = animal.y + Math.sin(perp) * offset;
 
-        this.addFootprint(fx, fy, heading, side);
+        this.addFootprint(fx, fy);
         this.addWear(animal.x, animal.y, 1.0);
       }
     }
@@ -163,7 +211,7 @@ export class TrailSystem {
     }
   }
 
-  addFootprint(x: number, y: number, heading: number, side: -1 | 1): void {
+  addFootprint(x: number, y: number): void {
     if (this.footprints.length >= MAX_FOOTPRINTS) {
       this.footprints.shift();
     }
@@ -171,10 +219,8 @@ export class TrailSystem {
       id: this.nextFootprintId++,
       x,
       y,
-      heading,
       ageS: 0,
       maxAgeS: FOOTPRINT_TTL_S,
-      side,
     });
   }
 
@@ -185,6 +231,8 @@ export class TrailSystem {
       const idx = gy * this.width + gx;
       const current = this.wear[idx] ?? 0;
       this.wear[idx] = Math.min(MAX_TRAIL_WEAR, current + amount);
+      this.anyWear = true;
+      this.wearVersion++;
     }
   }
 
@@ -229,16 +277,28 @@ export class TrailSystem {
     this.grazingMarks.length = 0;
     this.grazingMarks.push(...keptGrazing);
 
-    // 3. Wear decay
-    // Base natural soil recovery: 0.01 per second (~15 mins to heal a heavy trail)
+    // 3. Wear decay, in steps: a pass over the whole grid every frame would cost most of
+    // the mod's time to change a few hundredths. Nothing worn, nothing to pass over.
+    // Base natural soil recovery: 0.01 per second (a full MAX_TRAIL_WEAR of 30 takes 50 min)
     // Rain wash: up to 0.08 additional per second during heavy storms
-    const decayRate = (0.01 + Math.max(0, rain) * 0.08) * dtS;
+    if (!this.anyWear) return;
+    this.pendingHeal += (WEAR_HEAL_PER_S + Math.max(0, rain) * WEAR_RAIN_WASH_PER_S) * dtS;
+    this.decayAccS += dtS;
+    if (this.decayAccS < WEAR_DECAY_STEP_S) return;
+    const heal = this.pendingHeal;
+    this.decayAccS = 0;
+    this.pendingHeal = 0;
+    let left = false;
     for (let i = 0; i < this.wear.length; i++) {
       const current = this.wear[i] ?? 0;
       if (current > 0) {
-        this.wear[i] = Math.max(0, current - decayRate);
+        const next = Math.max(0, current - heal);
+        this.wear[i] = next;
+        if (next > 0) left = true;
       }
     }
+    this.anyWear = left;
+    this.wearVersion++;
   }
 }
 
@@ -249,7 +309,7 @@ export class FootprintsTrailsMod implements Mod {
     id: "footprints-trails",
     name: "Footprints and Trails",
     version: "1.1.0",
-    description: "Animals leave footprints, routes wear into game trails, and grazing marks crop pasture.",
+    description: "Animals leave footprints, and the routes they take wear into game trails.",
     defaultEnabled: true,
   };
 
@@ -260,6 +320,12 @@ export class FootprintsTrailsMod implements Mod {
   private readonly prints = new Graphics();
   readonly layers: ModLayers = { ground: this.ground };
   private sincePathsS = Infinity;
+  /** The wear the paths were last drawn from, and whether each layer holds a drawing. */
+  private pathsVersion = -1;
+  private grazingsDrawn = false;
+  private printsDrawn = false;
+  /** The land last told to the trails: a new object is a new land message. */
+  private lastLand: object | null = null;
 
   constructor() {
     this.ground.addChild(this.paths, this.grazings, this.prints);
@@ -273,6 +339,7 @@ export class FootprintsTrailsMod implements Mod {
   enable(): void {
     setTrailsActive(true);
     this.sincePathsS = Infinity;
+    this.lastLand = null;
   }
 
   disable(): void {
@@ -282,6 +349,9 @@ export class FootprintsTrailsMod implements Mod {
     this.paths.clear();
     this.grazings.clear();
     this.prints.clear();
+    this.pathsVersion = -1;
+    this.grazingsDrawn = false;
+    this.printsDrawn = false;
   }
 
   isEnabled(): boolean {
@@ -292,7 +362,11 @@ export class FootprintsTrailsMod implements Mod {
     if (!trailsActive) return;
 
     const land = landOf(options.land);
-    if (land !== null) trailSystem.resize(land.width, land.height);
+    // Each land message is a new object, but only a new continent wipes the trails.
+    if (land !== null && options.land !== this.lastLand) {
+      this.lastLand = options.land as object;
+      trailSystem.noteLand(land);
+    }
     const rain = typeof options.rain === "number" ? options.rain : 0;
     trailSystem.update(dtS, rain);
 
@@ -300,10 +374,21 @@ export class FootprintsTrailsMod implements Mod {
       const onLand =
         land === null
           ? undefined
-          : (x: number, y: number): boolean =>
-              (land.heights[Math.floor(y) * land.width + Math.floor(x)] ?? 0) > land.seaLevel;
+          : (x: number, y: number): boolean => {
+              const cx = Math.floor(x);
+              const cy = Math.floor(y);
+              // Off the map is no ground (and an x past the edge is not the next row's cell)
+              if (cx < 0 || cx >= land.width || cy < 0 || cy >= land.height) return false;
+              return (land.heights[cy * land.width + cx] ?? 0) > land.seaLevel;
+            };
       trailSystem.observe(
-        options.animals as { id: number; x: number; y: number; heading?: number; grazing?: boolean }[],
+        options.animals as {
+          id: number;
+          x: number;
+          y: number;
+          heading?: number;
+          grazing?: boolean;
+        }[],
         onLand,
       );
     }
@@ -311,8 +396,10 @@ export class FootprintsTrailsMod implements Mod {
     const tile = typeof options.tile === "number" && options.tile > 0 ? options.tile : 1;
     this.ground.visible = true;
     this.sincePathsS += dtS;
-    if (this.sincePathsS >= TRAIL_REDRAW_S) {
+    // The paths change slowly: drawn again only when the wear has changed.
+    if (this.sincePathsS >= TRAIL_REDRAW_S && trailSystem.wearVersion !== this.pathsVersion) {
       this.sincePathsS = 0;
+      this.pathsVersion = trailSystem.wearVersion;
       this.drawPaths();
     }
     this.drawGrazings(options.view === "map" ? 0 : tile);
@@ -322,14 +409,18 @@ export class FootprintsTrailsMod implements Mod {
 
   private drawGrazings(tile: number): void {
     const g = this.grazings;
+    const marks = trailSystem.getGrazingMarks();
+    if (!this.grazingsDrawn && marks.length === 0) return;
     g.clear();
+    this.grazingsDrawn = false;
     if (tile <= 0) return;
-    for (const gm of trailSystem.getGrazingMarks()) {
+    for (const gm of marks) {
       const fade = 1 - gm.ageS / gm.maxAgeS;
       if (fade <= 0) continue;
       const x = Math.floor(gm.x);
       const y = Math.floor(gm.y);
       g.rect(x + 0.15, y + 0.15, 0.7, 0.7).fill({ color: 0x8da846, alpha: 0.35 * fade });
+      this.grazingsDrawn = true;
     }
   }
 
@@ -351,16 +442,20 @@ export class FootprintsTrailsMod implements Mod {
   /** Each print as a whole art pixel or two (`tile` art pixels to the cell; 0 for none). */
   private drawPrints(tile: number): void {
     const g = this.prints;
+    const prints = trailSystem.getFootprints();
+    if (!this.printsDrawn && prints.length === 0) return;
     g.clear();
+    this.printsDrawn = false;
     if (tile <= 0) return;
     // One art pixel in the middle view, a 2×2 hoof in the local view
     const size = (tile >= 16 ? 2 : 1) / tile;
-    for (const fp of trailSystem.getFootprints()) {
+    for (const fp of prints) {
       const fade = 1 - fp.ageS / fp.maxAgeS;
       if (fade <= 0) continue;
       const x = Math.floor(fp.x * tile) / tile;
       const y = Math.floor(fp.y * tile) / tile;
       g.rect(x, y, size, size).fill({ color: FOOTPRINT_COLOUR, alpha: FOOTPRINT_ALPHA * fade });
+      this.printsDrawn = true;
     }
   }
 }
