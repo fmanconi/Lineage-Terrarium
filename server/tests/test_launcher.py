@@ -352,7 +352,7 @@ def test_a_profile_edited_by_hand_with_the_wrong_types_does_not_break_the_list(
 
 
 def test_the_profile_modes_are_the_launchers(tmp_path: Path) -> None:
-    assert games.MODE_IDS == tuple(MODES)
+    assert tuple(MODES) == games.MODE_IDS
 
 
 def test_the_app_id_names_no_one() -> None:
@@ -390,7 +390,6 @@ def test_the_browser_bridge_answers_what_it_cannot_do(tmp_path: Path) -> None:
         def list_worlds(self) -> list[dict[str, Any]]:
             raise OSError("the disk is gone")
 
-    api = _api(tmp_path)
     broken = Broken(
         tmp_path / "data",
         tmp_path / "mods",

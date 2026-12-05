@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,19 @@ def _launcher(tmp_path: Path, data: Path, **options: Any) -> LauncherApi:
     )
 
 
+def _settle(api: LauncherApi) -> None:
+    """Wait until the launcher is done watching the island of the game it just started."""
+    for _ in range(500):
+        if api.build_status()["state"] != "building":
+            return
+        time.sleep(0.01)
+    raise AssertionError("the launcher still waits for the island")
+
+
 @pytest.fixture
-def made(tmp_path: Path) -> tuple[LauncherApi, Path, list[list[str]]]:
+def made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[LauncherApi, Path, list[list[str]]]:
     data = tmp_path / "data"
     data.mkdir()
     spawned: list[list[str]] = []
@@ -47,7 +59,9 @@ def made(tmp_path: Path) -> tuple[LauncherApi, Path, list[list[str]]]:
         spawned.append(list(command))  # type: ignore[call-overload]
         return 1
 
-    api = _launcher(tmp_path, data, spawn=spawn)
+    # The stand-in game dies at once: a second launch is then not refused as 'still running'.
+    monkeypatch.setattr(LauncherApi, "BUILD_POLL_SECONDS", 0.01)
+    api = _launcher(tmp_path, data, spawn=spawn, alive=lambda _pid: False)
     return api, data, spawned
 
 
@@ -143,12 +157,14 @@ def test_the_derived_config_is_written_anew_at_every_launch(made) -> None:  # ty
     config = data / "thirsty" / games.NEEDS_CONFIG_FILE
     config.write_text("stale", encoding="utf-8")
     api.launch("thirsty")
+    _settle(api)
     assert config.read_text(encoding="utf-8") == games.needs_config_text(MODES["realtime"].config)
     # terrain_cost is set in the profile file only.
     profile = games.read_profile(data / "thirsty")
     profile["terrain_cost"] = True
     games.write_profile(data / "thirsty", profile)
     api.launch("thirsty")
+    _settle(api)
     assert parse_config(config.read_text(encoding="utf-8")).needs.terrain_cost
 
 
@@ -156,6 +172,7 @@ def test_switching_the_needs_off_drops_the_games_config(made) -> None:  # type: 
     api, data, spawned = made
     api.new_game("thirsty", needs=True)
     api.launch("thirsty")
+    _settle(api)
     assert (data / "thirsty" / games.NEEDS_CONFIG_FILE).is_file()
     assert api.save_profile("thirsty", "fast", None, None, False, {}, False)["ok"]
     api.launch("thirsty")
