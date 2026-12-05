@@ -3,11 +3,13 @@
  *
  * Enriches the visual transitions between the four seasons:
  *   - Spring: Drifting cherry blossom petals (delicate pink & white) and floating golden pollen.
- *   - Summer: Sunlit warm dust motes and shimmering heat haze motes.
+ *   - Summer: Sunlit warm dust motes (a few, small and slow).
  *   - Autumn: Tumbling leaf-fall cascades in vibrant amber, scarlet and burnt ochre.
  *   - Winter: Soft frost motes and crisp cold atmospheric glints.
  *
- * Fully reactive to wind speed and direction (`atmosphere.wind`).
+ * The wind's strength (`windX`, from `atmosphere.wind`) pushes the particles along; the sim
+ * has no wind direction, so the scene always blows from the left (`windX` > 0, `windY` fixed).
+ * A negative `windX` is understood all the same (they would blow in from the right).
  * Drawn over the screen (`layers.screen`, 512×300 art pixels) in whole art pixels, dimmed
  * by the light of the moment (`options.light`).
  * Operates purely on client visual layers without affecting sim logic.
@@ -26,7 +28,6 @@ export interface SeasonalParticle {
   rotation: number;
   vRot: number;
   colour: number;
-  size: number;
   alpha: number;
   ageS: number;
   lifeS: number;
@@ -61,8 +62,6 @@ export function setSeasonalFlairActive(active: boolean): void {
 export class SeasonalFlairSystem {
   readonly particles: SeasonalParticle[] = [];
   private currentSeason: SeasonName = "summer";
-  private seasonProgress = 0.5; // 0..1 through the season
-  private forcedSeason: SeasonName | null = null;
   private spawnAccS = 0;
   private nextId = 1;
 
@@ -71,23 +70,14 @@ export class SeasonalFlairSystem {
     this.spawnAccS = 0;
   }
 
-  setClock(season: string, progress: number): void {
+  setClock(season: string): void {
     if (season === "spring" || season === "summer" || season === "autumn" || season === "winter") {
       this.currentSeason = season;
     }
-    this.seasonProgress = Math.max(0, Math.min(1, progress));
-  }
-
-  setForcedSeason(season: SeasonName | null): void {
-    this.forcedSeason = season;
   }
 
   getActiveSeason(): SeasonName {
-    return this.forcedSeason ?? this.currentSeason;
-  }
-
-  getSeasonProgress(): number {
-    return this.seasonProgress;
+    return this.currentSeason;
   }
 
   getParticles(): readonly SeasonalParticle[] {
@@ -170,7 +160,6 @@ export class SeasonalFlairSystem {
       rotation: Math.random() * Math.PI * 2,
       vRot: (Math.random() - 0.5) * (kind === "leaf" ? 4 : 1.5),
       colour,
-      size: kind === "pollen" || kind === "mote" ? 1 : kind === "leaf" ? 3 : 2,
       alpha: 0.9,
       ageS: 0,
       lifeS,
@@ -190,8 +179,8 @@ export class SeasonalFlairSystem {
       this.spawnAccS -= interval;
     }
 
-    // Step physics
-    const survivors: SeasonalParticle[] = [];
+    // Step physics, keeping the survivors in place (no array made each frame)
+    let kept = 0;
     for (const p of this.particles) {
       p.ageS += dtS;
 
@@ -208,11 +197,10 @@ export class SeasonalFlairSystem {
           p.alpha = Math.max(0, remaining);
         }
 
-        survivors.push(p);
+        this.particles[kept++] = p;
       }
     }
-    this.particles.length = 0;
-    this.particles.push(...survivors);
+    this.particles.length = kept;
   }
 }
 
@@ -223,7 +211,8 @@ export class SeasonalFlairMod implements Mod {
     id: "seasons-flair",
     name: "Seasonal Details",
     version: "1.0.0",
-    description: "Falling leaves in autumn, petals in spring, warmer light in summer.",
+    description:
+      "Falling leaves in autumn, blossom and pollen in spring, frost flecks in winter, a few motes in summer.",
     defaultEnabled: true,
   };
 
@@ -232,6 +221,8 @@ export class SeasonalFlairMod implements Mod {
   readonly layers: ModLayers = { screen: this.canvas };
   private width = 512;
   private height = 300;
+  /** Whether the canvas holds a drawing, so that an empty sky is not cleared each frame. */
+  private drawn = false;
 
   init(ctx: ModContext): void {
     this.width = ctx.width;
@@ -247,6 +238,7 @@ export class SeasonalFlairMod implements Mod {
     setSeasonalFlairActive(false);
     seasonalFlairSystem.reset();
     this.canvas.clear();
+    this.drawn = false;
     this.canvas.visible = false;
   }
 
@@ -258,8 +250,7 @@ export class SeasonalFlairMod implements Mod {
     if (!seasonalFlairActive) return;
 
     if (typeof options.season === "string") {
-      const progress = typeof options.seasonProgress === "number" ? options.seasonProgress : 0.5;
-      seasonalFlairSystem.setClock(options.season, progress);
+      seasonalFlairSystem.setClock(options.season);
     }
 
     const windX = typeof options.windX === "number" ? options.windX : 1.0;
@@ -273,9 +264,12 @@ export class SeasonalFlairMod implements Mod {
   /** Every particle in whole art pixels, its shape by kind, its alpha times `lit`. */
   private draw(lit: number): void {
     const g = this.canvas;
+    const particles = seasonalFlairSystem.getParticles();
+    if (!this.drawn && particles.length === 0) return;
     g.clear();
     g.visible = true;
-    for (const p of seasonalFlairSystem.getParticles()) {
+    this.drawn = particles.length > 0;
+    for (const p of particles) {
       const alpha = p.alpha * lit;
       if (alpha <= 0) continue;
       const x = Math.floor(p.x);

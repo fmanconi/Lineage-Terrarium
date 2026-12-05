@@ -184,7 +184,7 @@ describe("mods in the registry", () => {
     expect(second.seen).toEqual([]);
   });
 
-  it("the built-in mods declare the keys they answer to; E is the one they share", () => {
+  it("the built-in mods declare the keys they answer to, and no key is shared", () => {
     const mods = new ModRegistry(memoryStorage());
     describeCore(mods.commands);
     for (const mod of [
@@ -204,7 +204,7 @@ describe("mods in the registry", () => {
       .map((c) => `${c.source}:${c.keys.join(",")}`);
     expect(declared).toEqual([
       "health-bars:h",
-      "eco-heatmap:e",
+      "eco-heatmap:o",
       "biophony-soundscape:u",
       "biophony-soundscape:+,=,]",
       "biophony-soundscape:-,_,[",
@@ -221,7 +221,7 @@ describe("mods in the registry", () => {
       key: c.key,
       owners: c.commands.map((command) => command.source),
     }));
-    expect(clashes).toEqual([{ key: "e", owners: ["eco-heatmap", "fauna-analyst"] }]);
+    expect(clashes).toEqual([]);
   });
 
   it("CCTV saves a place with Shift and a digit, whatever symbol the layout gives", () => {
@@ -249,7 +249,7 @@ describe("what the registry draws", () => {
     ]);
   });
 
-  it("the help lists the live keys by group, conflicts first, and the mods' keys while on", () => {
+  it("the help lists the live keys by group, and the mods' keys while on", () => {
     const mods = new ModRegistry(memoryStorage());
     describeCore(mods.commands);
     mods.register(new FaunaAnalystMod());
@@ -262,10 +262,10 @@ describe("what the registry draws", () => {
     expect(texts().some((t) => t.startsWith("Data Overlays"))).toBe(false); // off by default
     mods.setModEnabled("eco-heatmap", true);
     const rows = helpRows(mods.commands, (s) => mods.getMod(s)?.meta.name ?? s);
-    expect(rows[0]).toEqual({
-      kind: "warning",
-      text: "Key E: Fauna Analyst has it, Data Overlays never get it",
-    });
+    // Each has its own key now (Data Overlays took O off Fauna Analyst's E): nothing to warn of.
+    expect(rows.some((r) => r.kind === "warning")).toBe(false);
+    expect(texts().some((t) => t.startsWith("Data Overlays"))).toBe(true);
+    expect(texts().some((t) => t.startsWith("Fauna Analyst"))).toBe(true);
     const picture = paintHelp(rows, 0);
     expect(picture.width).toBeGreaterThan(400);
     expect(rows.length).toBeGreaterThan(HELP_ROWS - 10);

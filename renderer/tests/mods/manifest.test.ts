@@ -20,7 +20,8 @@ function manifest(): { id: string; name: string; description: string; default: b
     id: mod.meta.id,
     name: mod.meta.name,
     description: mod.meta.description,
-    // The Christmas mod's default follows the date; the launcher lists it as off.
+    // The Christmas mod's default follows the date, which a file cannot: the launcher lists
+    // it as off, and its description says it comes on by itself in the holidays.
     default: mod.meta.id === "christmas-yule" ? false : mod.meta.defaultEnabled,
   }));
 }
