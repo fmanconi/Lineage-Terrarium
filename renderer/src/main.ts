@@ -67,7 +67,7 @@
  * the weather of events, and the end of a world, during which the camera stays on the map
  * and the button does nothing.
  */
-import { Application, Container, Sprite, Texture, WebGLRenderer } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture, WebGLRenderer } from "pixi.js";
 import { Ambient } from "./atmosphere/ambient";
 import { Leaves } from "./atmosphere/leaves";
 import { Atmosphere } from "./atmosphere/atmosphere";
@@ -127,24 +127,10 @@ import type { Command, CommandContext } from "./controls/registry";
 const ALWAYS: ReadonlySet<CommandContext> = new Set(["always"]);
 const SCENE_ONLY: ReadonlySet<CommandContext> = new Set(["scene"]);
 const SCENE_LOCAL: ReadonlySet<CommandContext> = new Set(["scene", "local-view"]);
-import { ChristmasMod } from "./mods/builtin/christmas";
-import { DashboardButtonsMod, type KeyBarOptions } from "./mods/builtin/dashboard-buttons";
-import {
-  DramaticDirectorMod,
-  dramaticDirector,
-  isDramaticDirectorActive,
-} from "./mods/builtin/dramatic-director";
-import { PackWarfareMod } from "./mods/builtin/pack-warfare";
-import { PurposefulWandererMod } from "./mods/builtin/wanderer";
-import { FootprintsTrailsMod } from "./mods/builtin/trails";
-import { HealthBarsMod } from "./mods/builtin/healthbars";
-import { SeasonalFlairMod } from "./mods/builtin/seasons-flair";
-import { EcoHeatmapMod } from "./mods/builtin/eco-heatmap";
-import { BiophonyMod, biophonyEngine, isBiophonyActive } from "./mods/builtin/biophony";
-import { XlScaleMod } from "./mods/builtin/xl-scale";
-import { FormicariumMod } from "./mods/builtin/formicarium";
-import { FaunaAnalystMod } from "./mods/builtin/fauna-analyst";
-import { ExplorerCctvMod } from "./mods/builtin/explorer-cctv";
+import type { KeyBarOptions } from "./mods/builtin/dashboard-buttons";
+import { dramaticDirector, isDramaticDirectorActive } from "./mods/builtin/dramatic-director";
+import { biophonyEngine, isBiophonyActive } from "./mods/builtin/biophony";
+import { createBuiltinMods } from "./mods/builtins";
 import { loadUserMods } from "./mods/loader";
 import { ModMenu } from "./mods/menu";
 import { ModRegistry, memoryStorage } from "./mods/registry";
@@ -468,25 +454,16 @@ async function start(): Promise<void> {
   // The mods (ADR 0024): the key bar is the first, and the mod menu (`M`) switches them.
   const modStorage = browserStorage();
   const mods = new ModRegistry(modStorage);
-  const dashboardMod = new DashboardButtonsMod(keyBar);
-  mods.register(dashboardMod);
-  mods.register(new PurposefulWandererMod());
-  mods.register(new ChristmasMod());
-  mods.register(new PackWarfareMod());
-  mods.register(new DramaticDirectorMod());
-  mods.register(new FootprintsTrailsMod());
-  mods.register(new HealthBarsMod());
-  mods.register(new SeasonalFlairMod());
-  mods.register(new EcoHeatmapMod());
-  const biophonyMod = new BiophonyMod();
-  mods.register(biophonyMod);
-  const xlScale = new XlScaleMod();
-  mods.register(xlScale);
-  mods.register(new FormicariumMod());
-  const faunaAnalystMod = new FaunaAnalystMod();
-  mods.register(faunaAnalystMod);
-  const explorerCctvMod = new ExplorerCctvMod();
-  mods.register(explorerCctvMod);
+  const builtin = createBuiltinMods(keyBar);
+  const { dashboard: dashboardMod, biophony: biophonyMod, xlScale } = builtin;
+  const { explorerCctv: explorerCctvMod } = builtin;
+  for (const mod of builtin.all) {
+    try {
+      mods.register(mod);
+    } catch (error) {
+      console.warn(`Built-in mod "${mod.meta.id}" was not registered:`, error);
+    }
+  }
   const modMenu = new ModMenu(WIDTH, HEIGHT, mods);
   // The miniature shows the scene alone: no scroll, no name card, no key bar.
   if (pipWindow) frame.append(fieldGuide.element, modMenu.element);
@@ -498,9 +475,15 @@ async function start(): Promise<void> {
       keyBar.element,
       modMenu.element,
     );
-  mods.initAll({ frame, width: WIDTH, height: HEIGHT, storage: modStorage ?? memoryStorage() });
-  // The user's mods from the server's `mods/` folder, once it answers (mods/README.md).
-  const userModsLoaded = loadUserMods(mods);
+  mods.initAll({
+    frame,
+    width: WIDTH,
+    height: HEIGHT,
+    storage: modStorage ?? memoryStorage(),
+    pixi: { Container, Graphics, Sprite, Texture },
+  });
+  // The mods' own cleanup (listeners, audio) when the page closes.
+  window.addEventListener("pagehide", () => mods.disposeAll());
   // The showcase's lines and titles, and its frame counter with `?fps`.
   const overlay = showcasing ? new Overlay(WIDTH, HEIGHT) : null;
   if (overlay !== null) frame.append(overlay.title, overlay.line, overlay.counter);
@@ -621,14 +604,22 @@ async function start(): Promise<void> {
     for (const mod of mods.getMods()) {
       if (modsMounted.has(mod)) continue;
       modsMounted.add(mod);
-      const { ground, over, screen } = mod.layers ?? {};
-      if (ground !== undefined) landscape.floor.addChildAt(ground, 0);
-      if (over !== undefined) modsOver.addChild(over);
-      if (screen !== undefined) modsScreen.addChild(screen);
+      // One mod's bad layer must not keep the others off the scene.
+      try {
+        const { ground, over, screen } = mod.layers ?? {};
+        if (ground !== undefined) landscape.floor.addChildAt(ground, 0);
+        if (over !== undefined) modsOver.addChild(over);
+        if (screen !== undefined) modsScreen.addChild(screen);
+      } catch (error) {
+        console.warn(`Mod "${mod.meta.id}": its layers could not be mounted:`, error);
+        mods.setModEnabled(mod.meta.id, false);
+      }
     }
   };
   mountModLayers();
-  void userModsLoaded.then(mountModLayers);
+  // The user's mods from the server's `mods/` folder, once it answers (mods/README.md); the
+  // layers of each are mounted as soon as it is registered.
+  void loadUserMods(mods, { onRegistered: mountModLayers });
   // Optional bedroom night-dimming veil (Terrarium screensaver), beneath dip and iris.
   const nightDim = new Sprite(Texture.WHITE);
   nightDim.tint = DIP_COLOUR;

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { USER_MODS_PATH, loadUserMods } from "../../src/mods/loader";
-import type { ModRegistry } from "../../src/mods/registry";
-import type { Mod, ModMetadata } from "../../src/mods/types";
+import { ModRegistry, memoryStorage } from "../../src/mods/registry";
+import { MOD_API_VERSION, type Mod, type ModMetadata } from "../../src/mods/types";
 
 /** A user mod as `mods/client/<id>/index.js` would export it. */
 function modClass(id: string): new () => Mod {
@@ -77,7 +77,7 @@ describe("loadUserMods", () => {
     const { registry, registered } = mockRegistry();
 
     expect(await loadUserMods(registry, { importModule })).toBe(2);
-    expect(globalThis.fetch).toHaveBeenCalledWith(USER_MODS_PATH);
+    expect(globalThis.fetch).toHaveBeenCalledWith(USER_MODS_PATH, expect.anything());
     expect(importModule.mock.calls.map(([url]) => url)).toEqual([
       "/user-mods/sample-banner/index.js",
       "/user-mods/second/index.js",
@@ -151,5 +151,151 @@ describe("loadUserMods", () => {
     expect(importModule).not.toHaveBeenCalled();
     expect(registered).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a module whose metadata, commands or layers the scene could not use", async () => {
+    const make = (change: (mod: Record<string, unknown>) => void): unknown => {
+      const mod = new (modClass("x"))() as unknown as Record<string, unknown>;
+      change(mod);
+      return mod;
+    };
+    const meta = (field: string, value: unknown) => (mod: Record<string, unknown>) => {
+      mod.meta = { ...(mod.meta as object), [field]: value };
+    };
+    const bad: [string, unknown][] = [
+      ["no name", make(meta("name", undefined))],
+      ["numeric version", make(meta("version", 1))],
+      ["no description", make(meta("description", undefined))],
+      ["no defaultEnabled", make(meta("defaultEnabled", "yes"))],
+      ["core id", make(meta("id", "core"))],
+      ["dotted id", make(meta("id", "a.b"))],
+      ["commands object", make((m) => (m.commands = {}))],
+      ["command without keys", make((m) => (m.commands = [{ name: "a", label: "A" }]))],
+      ["screen not a container", make((m) => (m.layers = { screen: { x: 1 } }))],
+      ["update not a function", make((m) => (m.update = 3))],
+    ];
+    for (const [label, mod] of bad) {
+      globalThis.fetch = answering([client("x")]);
+      const { registry, registered } = mockRegistry();
+      const importModule = () => Promise.resolve({ default: () => mod });
+      expect(await loadUserMods(registry, { importModule }), label).toBe(0);
+      expect(registered, label).toEqual([]);
+    }
+    expect(warn).toHaveBeenCalledTimes(bad.length);
+  });
+
+  it("accepts commands and layers that are well formed", async () => {
+    globalThis.fetch = answering([client("x")]);
+    const layer = { addChild: () => {}, removeFromParent: () => {} };
+    const mod = new (modClass("x"))() as unknown as Record<string, unknown>;
+    mod.commands = [{ name: "go", keys: ["g"], label: "Go", help: "Goes.", context: "scene" }];
+    mod.layers = { over: layer, screen: layer };
+    const { registry, registered } = mockRegistry();
+
+    expect(
+      await loadUserMods(registry, { importModule: () => Promise.resolve({ default: () => mod }) }),
+    ).toBe(1);
+    expect(registered).toHaveLength(1);
+  });
+
+  it("gives up on a module that never loads, and goes on with the next mods", async () => {
+    globalThis.fetch = answering([client("hangs"), client("good")]);
+    const importModule = (url: string): Promise<unknown> =>
+      url.includes("hangs")
+        ? new Promise(() => {})
+        : Promise.resolve({ default: modClass("good") });
+    const { registry, registered } = mockRegistry();
+
+    expect(await loadUserMods(registry, { importModule, timeoutMs: 20 })).toBe(1);
+    expect(registered.map((mod) => mod.meta.id)).toEqual(["good"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up on a list that never comes, and aborts the request", async () => {
+    let signal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn((_url: unknown, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof globalThis.fetch;
+    const { registry } = mockRegistry();
+
+    expect(await loadUserMods(registry, { timeoutMs: 20 })).toBe(0);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("tells the scene after each mod it registers, not once at the end", async () => {
+    globalThis.fetch = answering([client("one"), client("two")]);
+    const modules: Record<string, unknown> = {
+      "/user-mods/one/index.js": { default: modClass("one") },
+      "/user-mods/two/index.js": { default: modClass("two") },
+    };
+    const { registry, registered } = mockRegistry();
+    const seen: string[][] = [];
+    const onRegistered = (): void => void seen.push(registered.map((m) => m.meta.id));
+    // The second import hangs: the first mod has been announced by then.
+    const importModule = (url: string): Promise<unknown> =>
+      url.includes("two") ? new Promise(() => {}) : Promise.resolve(modules[url]);
+
+    await loadUserMods(registry, { importModule, onRegistered, timeoutMs: 20 });
+    expect(seen).toEqual([["one"]]);
+  });
+
+  it("refuses a mod written for another version of the mod API", async () => {
+    globalThis.fetch = answering([
+      client("old", { api: 0 }),
+      client("new", { api: MOD_API_VERSION }),
+    ]);
+    const importModule = (url: string): Promise<unknown> =>
+      Promise.resolve({ default: modClass(url.includes("old") ? "old" : "new") });
+    const { registry, registered } = mockRegistry();
+
+    expect(await loadUserMods(registry, { importModule })).toBe(1);
+    expect(registered.map((mod) => mod.meta.id)).toEqual(["new"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns when mod.json and the module's meta tell different stories", async () => {
+    globalThis.fetch = answering([client("same", { version: "9.9.9" })]);
+    const { registry } = mockRegistry();
+
+    await loadUserMods(registry, {
+      importModule: () => Promise.resolve({ default: modClass("same") }),
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("version"));
+  });
+
+  it("leaves no half-registered mod behind when its init or commands fail (real registry)", async () => {
+    const twice = (name: string) => ({
+      name,
+      keys: ["z"],
+      label: name,
+      help: "x",
+      context: "scene",
+    });
+    const initFails = new (modClass("init-fails"))() as unknown as Record<string, unknown>;
+    initFails.init = () => {
+      throw new Error("no #x in the page");
+    };
+    initFails.commands = [twice("a")];
+    const clash = new (modClass("clash"))() as unknown as Record<string, unknown>;
+    clash.commands = [twice("a"), twice("a")];
+    globalThis.fetch = answering([client("init-fails"), client("clash"), client("good")]);
+    const modules: Record<string, unknown> = {
+      "/user-mods/init-fails/index.js": { default: () => initFails },
+      "/user-mods/clash/index.js": { default: () => clash },
+      "/user-mods/good/index.js": { default: modClass("good") },
+    };
+    const registry = new ModRegistry(memoryStorage());
+    registry.initAll({
+      frame: {} as HTMLElement,
+      width: 512,
+      height: 300,
+      storage: memoryStorage(),
+    });
+
+    const importModule = (url: string): Promise<unknown> => Promise.resolve(modules[url]);
+    expect(await loadUserMods(registry, { importModule })).toBe(1);
+    expect(registry.getMods().map((mod) => mod.meta.id)).toEqual(["good"]);
+    expect(registry.commands.all()).toEqual([]);
   });
 });
