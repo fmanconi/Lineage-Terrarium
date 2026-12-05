@@ -26,17 +26,21 @@ import datetime as dt
 import json
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from lineage_sim.config import parse_config
 
-from lineage_server.store import write_atomic
+from lineage_server.store import save_instant, write_atomic
 
 PROFILE_FILE = "profile.json"
 PREFS_FILE = "prefs.json"
+LOCK_FILE = "running.lock"
 TRASH = "_trash"
+# The two ways time runs (the launcher's MODES, kept equal to them by its tests).
+MODE_IDS = ("fast", "realtime")
 NEEDS_CONFIG_FILE = "config.toml"
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "sim" / "config" / "default.toml"
 MODS_PREF_KEY = "lineage_mods_state_v1"
@@ -87,6 +91,19 @@ def read_profile(folder: Path) -> dict[str, Any]:
         for key in DEFAULT_PROFILE:
             if key in data:
                 profile[key] = data[key]
+    # A profile edited by hand may hold the wrong kind of value: back to the default, so the
+    # launcher's list and its sort never meet a type they cannot handle.
+    for key in ("created", "last_played"):
+        if not isinstance(profile[key], str):
+            profile[key] = None
+    if profile["mode"] not in MODE_IDS:
+        profile["mode"] = DEFAULT_PROFILE["mode"]
+    for key in ("speed", "day_minutes"):
+        value = profile[key]
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            profile[key] = None
+    if not isinstance(profile["fullscreen"], bool):
+        profile["fullscreen"] = False
     mods = profile["mods"]
     profile["mods"] = (
         {str(k): v for k, v in mods.items() if isinstance(v, bool)}
@@ -209,38 +226,111 @@ def mods_state(folder: Path, shared: Path | None = None) -> dict[str, bool]:
 
 
 def trash(data: Path, name: str) -> Path:
-    """Move a game's folder to ``data/_trash/<name>-<stamp>`` and return where it went."""
+    """Move a game's folder to ``data/_trash/<name>-<stamp>`` and return where it went (a
+    ``-2``, ``-3``... is added when that name is taken, so a folder never lands inside one)."""
     source = data / name
     target_dir = data / TRASH
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
     target = target_dir / f"{name}-{stamp}"
+    taken = 1
+    while target.exists():
+        taken += 1
+        target = target_dir / f"{name}-{stamp}-{taken}"
     shutil.move(str(source), str(target))
     return target
 
 
 def duplicate(data: Path, source: str, name: str) -> None:
     """Copy a game under a new name: its profile, its prefs and its newest save, with the
-    archives of worlds that ended. Older saves are left behind (they can be large)."""
-    from lineage_server.store import save_instant
-
+    archives of worlds that ended. Older saves are not copied (they can be large)."""
     src, dst = data / source, data / name
     shutil.copytree(src, dst, ignore=_skip(src), dirs_exist_ok=False)
-    saves = dst / "saves"
-    kept = (
-        sorted(p for p in saves.glob("*") if save_instant(p.name) is not None)
-        if saves.is_dir()
-        else []
-    )
-    for old in kept[:-1]:
-        old.unlink()
     profile = read_profile(dst)
     profile["created"], profile["last_played"] = now(), None
     write_profile(dst, profile)
 
 
 def _skip(src: Path) -> Any:
+    """What ``copytree`` leaves behind: the window's profile, the running lock and every
+    save but the newest."""
+
     def ignore(directory: str, names: list[str]) -> list[str]:
-        return [n for n in names if Path(directory) == src and n == "webview_profile"]
+        here = Path(directory)
+        if here == src:
+            return [n for n in names if n in ("webview_profile", LOCK_FILE)]
+        if here == src / "saves":
+            dated = [(i, n) for n in names if (i := save_instant(n)) is not None]
+            newest = max(dated)[1] if dated else None
+            return [n for _, n in dated if n != newest]
+        return []
 
     return ignore
+
+
+class GameLock:
+    """An exclusive lock on a game's folder, held for as long as the game runs: the desktop
+    app takes it before it touches the saves, so a second copy of the same game (a launcher
+    pressed again while the first sits in the tray) stops instead of two islands saving over
+    each other. The operating system lets go of it when the process ends, however it ends."""
+
+    def __init__(self, folder: Path) -> None:
+        self._path = folder / LOCK_FILE
+        self._file: IO[bytes] | None = None
+
+    def acquire(self) -> bool:
+        """Take the lock; False when another process holds it."""
+        if self._file is not None:
+            return True
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        file = open(self._path, "a+b")  # noqa: SIM115 - kept open for as long as the lock is held
+        try:
+            _lock(file)
+        except OSError:
+            file.close()
+            return False
+        self._file = file
+        return True
+
+    def release(self) -> None:
+        if self._file is not None:
+            try:
+                _unlock(self._file)
+            finally:
+                self._file.close()
+                self._file = None
+
+
+def _lock(file: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)  # pyright: ignore[reportAttributeAccessIssue]
+    else:
+        import fcntl
+
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(file: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)  # pyright: ignore[reportAttributeAccessIssue]
+    else:
+        import fcntl
+
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
+def is_running(folder: Path) -> bool:
+    """Whether a game is being played from ``folder`` (its lock is held by a process)."""
+    if not (folder / LOCK_FILE).is_file():
+        return False
+    probe = GameLock(folder)
+    if not probe.acquire():
+        return True
+    probe.release()
+    return False

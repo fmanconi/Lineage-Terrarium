@@ -26,6 +26,7 @@ import mimetypes
 import os
 import re
 import time
+import urllib.parse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -109,6 +110,40 @@ def is_local_network(connection: ServerConnection) -> bool:
         return False
     try:
         return not ipaddress.ip_address(str(address[0])).is_global
+    except ValueError:
+        return False
+
+
+def origin_allowed(origin: str | None, host: str | None) -> bool:
+    """Whether a request that changes something may come from the page at ``origin``.
+
+    A browser tells a request's page in its ``Origin`` header, and any web page can make
+    the browser send a plain POST to this server (``Access-Control-Allow-Origin: *`` only
+    decides what the page may *read*): so the button's POST is for the pages this server
+    or its owner's network serves. Allowed: no ``Origin`` (a script, curl: not a browser
+    page), a page on this very host (the ``Host`` the request was made to), on localhost or
+    on a loopback, private-network or Tailscale address. Refused: everything else,
+    including ``null`` (a sandboxed frame, a local file) and any public site.
+    """
+    if origin is None:
+        return True
+    try:
+        parts = urllib.parse.urlsplit(origin)
+        name = parts.hostname
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not name:
+        return False
+    if host:
+        try:
+            if name == urllib.parse.urlsplit(f"//{host}").hostname:
+                return True
+        except ValueError:
+            pass
+    if name == "localhost":
+        return True
+    try:
+        return not ipaddress.ip_address(name).is_global
     except ValueError:
         return False
 
@@ -287,6 +322,10 @@ class Server:
                 data = await self._in_sim(self.island.miracle_status)
             return _response(HTTPStatus.OK, json.dumps(data).encode(), "application/json")
         if method == "POST":
+            if not origin_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+                return _response(
+                    HTTPStatus.FORBIDDEN, b'{"error":"bad_origin"}', "application/json"
+                )
             allowed = self.is_desk(connection) or (
                 self.is_desk is is_loopback and is_local_network(connection)
             )
