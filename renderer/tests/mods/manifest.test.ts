@@ -4,45 +4,18 @@
  * on. This test keeps it equal to what the mods declare. `UPDATE_MANIFEST=1 npx vitest run
  * tests/mods/manifest.test.ts` rewrites it.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { BiophonyMod } from "../../src/mods/builtin/biophony";
-import { ChristmasMod } from "../../src/mods/builtin/christmas";
-import { DashboardButtonsMod } from "../../src/mods/builtin/dashboard-buttons";
-import { DramaticDirectorMod } from "../../src/mods/builtin/dramatic-director";
-import { EcoHeatmapMod } from "../../src/mods/builtin/eco-heatmap";
-import { ExplorerCctvMod } from "../../src/mods/builtin/explorer-cctv";
-import { FaunaAnalystMod } from "../../src/mods/builtin/fauna-analyst";
-import { FormicariumMod } from "../../src/mods/builtin/formicarium";
-import { HealthBarsMod } from "../../src/mods/builtin/healthbars";
-import { PackWarfareMod } from "../../src/mods/builtin/pack-warfare";
-import { SeasonalFlairMod } from "../../src/mods/builtin/seasons-flair";
-import { FootprintsTrailsMod } from "../../src/mods/builtin/trails";
-import { PurposefulWandererMod } from "../../src/mods/builtin/wanderer";
-import { XlScaleMod } from "../../src/mods/builtin/xl-scale";
+import { createBuiltinMods } from "../../src/mods/builtins";
 
 const FILE = resolve(__dirname, "../../src/mods/builtin-manifest.json");
 
 function manifest(): { id: string; name: string; description: string; default: boolean }[] {
-  const mods = [
-    new DashboardButtonsMod({} as never),
-    new PurposefulWandererMod(),
-    new ChristmasMod(),
-    new PackWarfareMod(),
-    new DramaticDirectorMod(),
-    new FootprintsTrailsMod(),
-    new HealthBarsMod(),
-    new SeasonalFlairMod(),
-    new EcoHeatmapMod(),
-    new BiophonyMod(),
-    new XlScaleMod(),
-    new FormicariumMod(),
-    new FaunaAnalystMod(),
-    new ExplorerCctvMod(),
-  ];
+  // The very list the scene registers (`main.ts`), not a copy kept by hand.
+  const mods = createBuiltinMods({} as never).all;
   return mods.map((mod) => ({
     id: mod.meta.id,
     name: mod.meta.name,
@@ -59,5 +32,15 @@ describe("builtin-manifest.json", () => {
       writeFileSync(FILE, JSON.stringify(wanted, null, 2) + "\n");
     }
     expect(JSON.parse(readFileSync(FILE, "utf-8"))).toEqual(wanted);
+  });
+
+  it("covers every file of builtin/ and no id twice", () => {
+    const files = readdirSync(resolve(__dirname, "../../src/mods/builtin")).filter((name) =>
+      name.endsWith(".ts"),
+    );
+    const ids = manifest().map((entry) => entry.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // One mod per file: a file added to builtin/ and not to the list shows here.
+    expect(ids.length).toBe(files.length);
   });
 });
