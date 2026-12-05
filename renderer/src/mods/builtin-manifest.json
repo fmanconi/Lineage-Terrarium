@@ -68,7 +68,7 @@
   {
     "id": "formicarium",
     "name": "Ant Colonies",
-    "description": "Ant nests, scent trails between nests and food, workers and soldiers, and carrion carried away.",
+    "description": "Ant nests, scent trails, and ants that carry crumbs and leaves home and rush out when a large animal comes near.",
     "default": true
   },
   {

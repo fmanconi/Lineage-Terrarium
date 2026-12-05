@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { Graphics } from "pixi.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FormicariumMod,
   FormicariumSystem,
@@ -144,9 +145,125 @@ describe("Ant Colonies", () => {
     });
 
     for (const col of system.colonies) {
-      expect(col.moundX).toBeGreaterThanOrEqual(0);
-      expect(col.moundY).toBeGreaterThanOrEqual(0);
+      // On the one patch of dry ground, 25 to 35 on both axes, and the ants with it
+      expect(system.isDry(col.moundX, col.moundY)).toBe(true);
+      expect(col.moundX).toBeGreaterThanOrEqual(25);
+      expect(col.moundX).toBeLessThan(35);
+      expect(col.moundY).toBeGreaterThanOrEqual(25);
+      expect(col.moundY).toBeLessThan(35);
+      for (const ant of col.ants) expect(system.isDry(ant.x, ant.y)).toBe(true);
     }
+  });
+
+  /** A land of `size`², `dry(x, y)` giving the cells above the sea. */
+  const landWhere = (
+    size: number,
+    dry: (x: number, y: number) => boolean,
+  ): { width: number; height: number; seaLevel: number; heights: Float32Array } => {
+    const heights = new Float32Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) heights[y * size + x] = dry(x, y) ? 0.8 : 0.1;
+    return { width: size, height: size, seaLevel: 0.5, heights };
+  };
+
+  it("moves the nests to dry ground when a new continent leaves them in the sea", () => {
+    const system = new FormicariumSystem();
+    system.adaptToLand(landWhere(64, () => true));
+    const before = system.colonies.map((c) => [c.moundX, c.moundY]);
+    system.grid.depositFood(10, 10, 64, 64, 0.9);
+    const version = system.layoutVersion;
+
+    // The same land again, or a day's drift that keeps the nests dry: nothing moves.
+    system.adaptToLand(landWhere(64, () => true));
+    expect(system.colonies.map((c) => [c.moundX, c.moundY])).toEqual(before);
+    expect(system.layoutVersion).toBe(version);
+
+    // A new continent: dry only in the south-east corner. Every nest was in the sea.
+    system.adaptToLand(landWhere(64, (x, y) => x >= 50 && y >= 50));
+    for (const col of system.colonies) {
+      expect(system.isDry(col.moundX, col.moundY)).toBe(true);
+      for (const ant of col.ants) expect(ant.x).toBe(col.moundX);
+    }
+    expect(system.layoutVersion).toBeGreaterThan(version);
+    expect(system.grid.sampleFood(10, 10, 64, 64)).toBe(0); // the old trails led nowhere
+  });
+
+  it("finds land beyond twenty cells when none is near, instead of a place in the sea", () => {
+    const system = new FormicariumSystem();
+    // A single dry cell far in the corner of a big world
+    system.adaptToLand(landWhere(128, (x, y) => x === 120 && y === 120));
+    for (const col of system.colonies) {
+      expect(Math.floor(col.moundX)).toBe(120);
+      expect(Math.floor(col.moundY)).toBe(120);
+    }
+  });
+
+  it("keeps its ants out of the sea", () => {
+    const system = new FormicariumSystem();
+    // Land on the left half only; the colonies settle there
+    system.adaptToLand(landWhere(64, (x) => x < 32));
+    for (let k = 0; k < 3000; k++) system.update(0.1, []);
+    for (const col of system.colonies) {
+      for (const ant of col.ants) {
+        if (ant.state === "returning") continue; // heading straight home, over what is between
+        expect(ant.x).toBeLessThan(33);
+      }
+    }
+  });
+
+  it("an ant that picks crumbs from a passing animal does so at a rate in seconds", () => {
+    const grabbed = (fps: number): number => {
+      let n = 0;
+      for (let trial = 0; trial < 400; trial++) {
+        const system = new FormicariumSystem();
+        const ant = defined(defined(system.colonies[0]).ants[10]);
+        ant.state = "foraging";
+        ant.x = 30;
+        ant.y = 30;
+        system.update(1 / fps, [{ id: 1, x: 30, y: 30 }]);
+        if (ant.carrying === "food") n++;
+      }
+      return n;
+    };
+    // Per frame it was 0.2 at any rate; per second it is about 0.2 at 30 fps, 0.1 at 60.
+    expect(grabbed(60)).toBeLessThan(grabbed(30));
+  });
+
+  it("forgets the scent overlay, the trails and the stores when it is switched off", () => {
+    const mod = new FormicariumMod();
+    mod.init({ frame: {} as HTMLElement, width: 512, height: 300, storage: memoryStorage() });
+    mod.enable();
+    togglePheromoneOverlay();
+    formicariumSystem.grid.depositFood(10, 10, 64, 64, 0.9);
+    defined(formicariumSystem.colonies[0]).foodStores = 7;
+    mod.disable();
+    mod.enable();
+    expect(isPheromoneOverlayActive()).toBe(false);
+    expect(formicariumSystem.grid.sampleFood(10, 10, 64, 64)).toBe(0);
+    expect(defined(formicariumSystem.colonies[0]).foodStores).toBe(0);
+  });
+
+  it("says in its description what the ants do, and no carrion or soldiers", () => {
+    const description = new FormicariumMod().meta.description;
+    expect(description).not.toContain("carrion");
+    expect(description).not.toContain("soldiers");
+  });
+
+  it("draws the mounds once, and again only when one is placed anew", () => {
+    const mod = new FormicariumMod();
+    mod.init({ frame: {} as HTMLElement, width: 512, height: 300, storage: memoryStorage() });
+    mod.enable();
+    const gfx = mod.layers.ground?.children[0] as Graphics;
+    const clear = vi.spyOn(gfx, "clear");
+    const land = landWhere(64, () => true);
+    mod.update(0.016, { tile: 4, land, animals: [] });
+    expect(clear).toHaveBeenCalledTimes(1); // placed: drawn
+    mod.update(0.016, { tile: 4, land, animals: [] });
+    mod.update(0.016, { tile: 4, land, animals: [] });
+    expect(clear).toHaveBeenCalledTimes(1); // nothing moved: not drawn again
+    // A new continent that leaves them in the sea: placed anew, drawn anew
+    mod.update(0.016, { tile: 4, land: landWhere(64, (x, y) => x >= 50 && y >= 50), animals: [] });
+    expect(clear).toHaveBeenCalledTimes(2);
   });
 
   it("triggers alarm when large creature steps near a mound", () => {
