@@ -263,6 +263,44 @@ describe("territorial warfare", () => {
     expect(skirmish).toHaveBeenCalledTimes(1);
   });
 
+  it("ends the stare when the rival dies, and the loser does not back away from nothing", () => {
+    // The winner stares at a rival that dies: it stops staring (no standing at an empty place).
+    const leader = animal(1, 10, 10);
+    const allies = [animal(1, 9, 10), animal(1, 9, 11)];
+    const rival = animal(2, 11.5, 10);
+    const skirmish = vi.fn();
+    updatePackDynamics([leader, ...allies, rival], 0.2, { skirmish });
+    expect(leader.pack.stare).toBeGreaterThan(0);
+    expect(rival.pack.retreats).toBe(true);
+
+    // The rival is gone from the layer's slots; the winner's stare ends at once.
+    updatePackDynamics([leader, ...allies], 0.1, { skirmish });
+    expect(leader.pack.stare).toBe(0);
+    expect(leader.pack.rivalOf).toBeNull();
+
+    // The loser faces a winner that dies: no retreat from where it stood, after the stare.
+    const winner = animal(1, 20, 10);
+    const crowd = [animal(1, 19, 10), animal(1, 19, 11)];
+    const loser = animal(2, 21.5, 10);
+    updatePackDynamics([winner, ...crowd, loser], 0.2, { skirmish });
+    expect(loser.pack.retreats).toBe(true);
+    updatePackDynamics([...crowd, loser], 0.1, { skirmish });
+    updatePackDynamics([...crowd, loser], STARE_S, { skirmish });
+    expect(loser.pack.retreats).toBe(false);
+    expect(loser.motion.mode).not.toBe("stroll");
+  });
+
+  it("keeps no hold on a rival once the face-off is over", () => {
+    const a = animal(1, 10, 10);
+    const b = animal(2, 11.5, 10);
+    updatePackDynamics([a, b], 0.2);
+    expect(a.pack.rivalOf).toBe(b);
+    updatePackDynamics([a, b], STARE_S);
+    updatePackDynamics([a, b], 0.1);
+    expect(a.pack.rivalOf).toBeNull();
+    expect(b.pack.rivalOf).toBeNull();
+  });
+
   it("ends an even face-off with both backing away, and not starting over soon", () => {
     const a = animal(1, 10, 10);
     const b = animal(2, 11.5, 10);
