@@ -483,6 +483,12 @@
         "This island's animals evolved without thirst. Switched on here, they would not know " +
         "how to look for water: many die of thirst before their young learn it. Better in a new game.";
       const NEW_HINT_PLAIN = "A new game starts on the 400-year-old island.";
+      // Without data/local-400y (not in the repository) a game with no needs builds its own island.
+      const NEW_HINT_BUILDS =
+        "There is no 400-year-old island here: the first launch builds one from scratch, " +
+        "and that takes a while. This window stays open until the game has it.";
+      // Kept only where the window keeps it: in the browser the launcher's port changes at each
+      // start, so the choice falls back to the game played last (renderWorlds).
       const STORE_KEY = "lineage_launcher_v2";
       const saved = (() => {
         try {
@@ -499,6 +505,9 @@
       let builtinMods = [];
       let userMods = [];
       let lastGame = null;
+      let seedIsland = true;
+      // While an island is built for a launched game, the game is left alone.
+      let building = false;
       const $ = (id) => document.getElementById(id);
 
       // The bridge: pywebview's API in its window, the launcher's HTTP API in a browser.
@@ -548,7 +557,10 @@
         return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
       }
       function islandDate(iso, needs) {
-        if (!iso) return needs ? "new: an island evolved with needs" : "new: starts on the 400-year island";
+        if (!iso) {
+          if (needs) return "new: an island evolved with needs";
+          return seedIsland ? "new: starts on the 400-year island" : "new: builds its own island";
+        }
         return `island date ${new Date(iso).toISOString().slice(0, 10)}`;
       }
       const current = () => worlds.find((w) => w.name === state.selected) ?? null;
@@ -599,11 +611,10 @@
 
       function updateButtons() {
         const world = current();
-        $("launch").disabled = world === null;
-        $("copy-game").disabled = world === null;
-        $("delete-game").disabled = world === null;
-        $("continue").disabled = lastGame === null;
-        $("continue").textContent = lastGame ? "CONTINUE" : "CONTINUE";
+        $("launch").disabled = world === null || building;
+        $("copy-game").disabled = world === null || building;
+        $("delete-game").disabled = world === null || building;
+        $("continue").disabled = lastGame === null || building;
         $("continue").title = lastGame ? `Reopen ${lastGame}` : "No game played yet";
         $("launch").title = world ? `Launch ${world.name}` : "Pick a game";
       }
@@ -852,7 +863,11 @@
         $("new-name").focus();
       });
       function newHint() {
-        $("new-hint").textContent = $("new-needs").checked ? NEEDS_FIRST_TIME : NEW_HINT_PLAIN;
+        $("new-hint").textContent = $("new-needs").checked
+          ? NEEDS_FIRST_TIME
+          : seedIsland
+            ? NEW_HINT_PLAIN
+            : NEW_HINT_BUILDS;
       }
       $("new-needs").addEventListener("change", newHint);
       $("new-cancel").addEventListener("click", () => ($("new-form").hidden = true));
@@ -860,13 +875,17 @@
         event.preventDefault();
         const name = $("new-name").value.trim();
         const needs = $("new-needs").checked;
-        const result = await call("new_game", name, "fast", null, null, false, {}, needs);
-        if (!result.ok) return status(result.error, true);
-        $("new-form").hidden = true;
-        state.selected = name;
-        remember();
-        await refresh();
-        status(`${name} created. Set its time and mods, then LAUNCH.`);
+        try {
+          const result = await call("new_game", name, "fast", null, null, false, {}, needs);
+          if (!result.ok) return status(result.error, true);
+          $("new-form").hidden = true;
+          state.selected = name;
+          remember();
+          await refresh();
+          status(`${name} created. Set its time and mods, then LAUNCH.`);
+        } catch (error) {
+          status(String(error.message ?? error), true);
+        }
       });
 
       $("copy-game").addEventListener("click", async () => {
@@ -876,37 +895,68 @@
         for (let n = 2; worlds.some((w) => w.name === name); n += 1) name = `${world.name}-copy${n}`;
         if (name.length > 64) return status("The name would be too long.", true);
         status(`Copying ${world.name}…`);
-        const result = await call("duplicate_game", world.name, name);
-        if (!result.ok) return status(result.error, true);
-        state.selected = name;
-        remember();
-        await refresh();
-        status(`Copied to ${name}: its newest save, its time and its mods.`);
+        try {
+          const result = await call("duplicate_game", world.name, name);
+          if (!result.ok) return status(result.error, true);
+          state.selected = name;
+          remember();
+          await refresh();
+          status(`Copied to ${name}: its newest save, its time and its mods.`);
+        } catch (error) {
+          status(String(error.message ?? error), true);
+        }
       });
 
       // Delete asks twice, and only moves the folder to data/_trash/.
       let deleteArmed = null;
+      let deleteTimer = null;
+      function disarmDelete() {
+        clearTimeout(deleteTimer);
+        deleteArmed = null;
+        $("delete-game").textContent = "Delete";
+      }
       $("delete-game").addEventListener("click", async () => {
         const world = current();
         if (!world) return;
         if (deleteArmed !== world.name) {
+          disarmDelete();
           deleteArmed = world.name;
           $("delete-game").textContent = "Sure?";
           status(`Press again to move ${world.name} to data/_trash/ (nothing is erased).`);
-          setTimeout(() => {
-            deleteArmed = null;
-            $("delete-game").textContent = "Delete";
-          }, 4000);
+          deleteTimer = setTimeout(disarmDelete, 4000);
           return;
         }
-        deleteArmed = null;
-        $("delete-game").textContent = "Delete";
-        const result = await call("delete_game", world.name);
-        if (!result.ok) return status(result.error, true);
-        state.selected = null;
-        await refresh();
-        status(`${world.name} is in data/_trash/.`);
+        disarmDelete();
+        try {
+          const result = await call("delete_game", world.name);
+          if (!result.ok) return status(result.error, true);
+          state.selected = null;
+          await refresh();
+          status(`${world.name} is in data/_trash/.`);
+        } catch (error) {
+          status(String(error.message ?? error), true);
+        }
       });
+
+      // The island of a new game takes minutes: the launcher asks how it is going until the
+      // game has saved it (the window then closes) or has stopped without one.
+      async function watchBuild(name) {
+        building = true;
+        updateButtons();
+        try {
+          for (;;) {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            const now = await call("build_status");
+            if (now.state === "failed") throw new Error(now.error);
+            // Ready: the window is about to close, the buttons stay as they are.
+            if (now.state !== "building") return;
+          }
+        } catch (error) {
+          building = false;
+          status(`${name}: ${String(error.message ?? error)}`, true);
+          updateButtons();
+        }
+      }
 
       async function launch(name) {
         $("launch").disabled = true;
@@ -919,9 +969,13 @@
           remember();
           if (result.building) {
             status(
-              `${name}: evolving its island with hunger and thirst, 3 to 6 minutes. ` +
-                "This window closes when the game opens.",
+              result.needs
+                ? `${name}: evolving its island with hunger and thirst, 3 to 6 minutes. ` +
+                    "This window closes when the game opens."
+                : `${name}: building its island from scratch, this takes a while. ` +
+                    "This window closes when the game opens.",
             );
+            watchBuild(name);
           } else {
             status(`${name} is waking up. This window closes on its own.`);
           }
@@ -967,11 +1021,15 @@
         }
       })();
 
-      Promise.all([call("modes"), call("builtin_mods"), call("list_mods")])
-        .then(([modes, builtin, mods]) => {
+      // In the browser the launcher stops itself when its page stops answering.
+      if (TOKEN) setInterval(() => call("ping").catch(() => {}), 10000);
+
+      Promise.all([call("modes"), call("builtin_mods"), call("list_mods"), call("seed_island_ready")])
+        .then(([modes, builtin, mods, seed]) => {
           modeList = modes;
           builtinMods = builtin;
           userMods = mods;
+          seedIsland = seed === true;
           return refresh();
         })
         .catch((error) => status(`The launcher could not start: ${error.message ?? error}`, true));

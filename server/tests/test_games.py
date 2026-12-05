@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from lineage_server import games
@@ -12,6 +13,26 @@ from lineage_server.launcher import LauncherApi
 SAVE = (
     "2026-11-01T00-00-00.000Z.lzma"  # any name `save_instant` reads; the content is not read here
 )
+
+
+def _launcher(tmp_path: Path, data: Path, **options: Any) -> LauncherApi:
+    """A launcher over ``data`` with a built scene, a 400-year island to inherit and shared
+    preferences in ``data``: nothing of the repository's own ``data/`` or ``renderer/``."""
+    dist = tmp_path / "dist"
+    dist.mkdir(exist_ok=True)
+    (dist / "index.html").write_text("<p>the scene</p>")
+    seed = tmp_path / "seed" / "saves"
+    seed.mkdir(parents=True, exist_ok=True)
+    (seed / SAVE).write_bytes(b"x")
+    options.setdefault("on_launched", lambda: None)
+    return LauncherApi(
+        data,
+        tmp_path / "mods",
+        dist=dist,
+        seed_island=seed.parent,
+        shared_prefs=data / "desktop-prefs.json",
+        **options,
+    )
 
 
 @pytest.fixture
@@ -24,7 +45,7 @@ def made(tmp_path: Path) -> tuple[LauncherApi, Path, list[list[str]]]:
         spawned.append(list(command))  # type: ignore[call-overload]
         return 1
 
-    api = LauncherApi(data, tmp_path / "mods", spawn=spawn, on_launched=lambda: None)
+    api = _launcher(tmp_path, data, spawn=spawn)
     return api, data, spawned
 
 
