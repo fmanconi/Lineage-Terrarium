@@ -74,8 +74,8 @@
   {
     "id": "fauna-analyst",
     "name": "Fauna Analyst",
-    "description": "Scientific ecosystem diagnostics: vectors, population heatmaps, hunting kill zones, and pack territories. Cycle mode with [E].",
-    "default": true
+    "description": "Ecosystem diagnostics from where the animals are: a population heatmap and each species' range. Cycle the layer with [X].",
+    "default": false
   },
   {
     "id": "explorer-cctv",

@@ -57,17 +57,19 @@ menu is open), `pip` (the desktop app's floating miniature).
 | CCTV | W A S D, arrows | Move the camera by hand | scene |
 | | 1–4 | Go to a saved place | scene |
 | | Shift+1–4 | Save this place | scene |
+| | R | Give the camera back to the director | scene |
+| | T | Patrol the saved places, or stop | scene |
 | Close Zoom | Z | 1x, 2x, 3x on the animal followed | local view |
 | Health bars | H | Smart, always, focused or off | scene |
 | Ant Colonies | I | Show or hide the scent trails | scene |
 | Data Overlays | E | Next map (cover, animals, grazing, off) | scene |
-| Fauna Analyst | E | Next diagnostic layer | scene |
+| Fauna Analyst (off by default) | X | Next layer (density, ranges, off) | scene |
 
 ## Known conflicts
 
-- **E** is claimed by both Data Overlays (off by default) and Fauna Analyst (on by default).
-  With both on, the mod menu shows the conflict and the first registered answers. If it
-  matters, give one of them another key in its `commands`.
+- No two built-in mods share a key now (Fauna Analyst moved from E to X; a test lists every
+  conflict there could be). A mod you add may claim a key already taken: the mod menu shows
+  the conflict and the first registered answers.
 - **1–3** and **[ ]** mean something in the field guide and something else in the scene
   (CCTV, Soundscape); the contexts keep them apart, because the guide takes every key
   while open.
