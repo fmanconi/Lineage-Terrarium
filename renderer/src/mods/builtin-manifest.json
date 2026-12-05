@@ -14,7 +14,7 @@
   {
     "id": "christmas-yule",
     "name": "Winter Holidays",
-    "description": "Snowfall, lights on the trees, a star, and hats on the animals.",
+    "description": "Snowfall, lights on the trees, a star, and hats on the animals. Off unless switched on; with no choice saved it comes on by itself from 1 December to 10 January.",
     "default": false
   },
   {
