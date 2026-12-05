@@ -37,3 +37,28 @@ Furthermore, future features and community enhancements should be modular, self-
 - Core rendering and simulation stay decoupled from UI extensions.
 - Users can switch between a rich interactive desktop app and a minimal screensaver with a single keystroke.
 - Future mods (such as Night Dimmer Veil or Field Guide extraction) follow a clean, established plugin protocol.
+
+## Addendum — user mods, trust and isolation (as built)
+
+The framework grew beyond the built-in mods; this records what it now does.
+
+1. **User mods** (`mods/client/<id>/`, `mods/README.md`): the server lists them
+   (`GET /api/mods`, folders in alphabetical order) and serves their files under
+   `/user-mods/<id>/`; after the built-in mods the renderer's `loader.ts` imports each
+   entry as an ES module and registers what it exports. A mod's `mod.json` may carry
+   `api`, the version of the protocol (`MOD_API_VERSION`, 1); another version is refused.
+   The simulation is still out of reach: `mods/sim/` is listed and never run.
+2. **Trust.** A mod is code that runs in the page with all of the page's powers; there is
+   no sandbox and no permission model, and none is planned. User mods are the owner's own
+   files. They have no dependencies and no way to import the scene's modules: what they
+   may draw with comes through `ModContext` (`frame`, `storage`, and `pixi`, the scene's
+   own Pixi classes).
+3. **Isolation from faults, not from malice.** The registry catches whatever a mod throws
+   in `update`, keys, clicks, `enable`/`disable`, and the loader and menu check what they
+   read; a mod that throws while running is switched off for the session (not saved), one
+   that fails to register or start is taken out whole. Each import and the mod list have
+   a 10 s limit. `layers` are mounted as soon as each user mod is registered.
+4. **Teardown.** `Mod.dispose?()` is the final cleanup (page closing, `unregister`);
+   `disable()` stays the reversible switch.
+5. **Ids.** `core` and ids with a dot are refused (`core` owns the scene's keys, and
+   command ids are `<id>.<name>`).
