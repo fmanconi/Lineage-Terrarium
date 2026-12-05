@@ -215,6 +215,8 @@ describe("mods in the registry", () => {
       "explorer-cctv:w,a,s,d,ArrowUp,ArrowDown,ArrowLeft,ArrowRight",
       "explorer-cctv:1,2,3,4",
       "explorer-cctv:Shift+1,Shift+2,Shift+3,Shift+4",
+      "explorer-cctv:r",
+      "explorer-cctv:t",
     ]);
     // Every conflict there could be among the scene and the built-in mods.
     const clashes = mods.commands.conflicts(false).map((c) => ({
