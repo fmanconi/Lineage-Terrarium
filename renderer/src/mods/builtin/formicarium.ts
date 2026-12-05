@@ -1,5 +1,4 @@
 /**
-/**
  * Ant Colonies Mod (ADR 0024):
  *
  * Simulates micro-scale insect societies across the island:
@@ -8,10 +7,14 @@
  *   - Pheromone grid with real-time diffusion & evaporation:
  *       * foodTrails: foraging highways laid by laden workers returning home.
  *       * alarmTrails: defensive pheromone plumes triggered by intruders or rival clashes.
- *   - Micro-swarms of worker & soldier ants with foraging, scavenging, returning, and alarm AI.
+ *   - Micro-swarms of ants that forage, pick up crumbs from the animals they meet, carry
+ *     them and leaves home, and rush out in alarm when a large animal comes near the nest.
+ *     They keep to the land (a nest flooded by the sea, or left in it by a new continent,
+ *     moves to dry ground).
  *   - Interactive hotkey [I] toggles bioluminescent pheromone highway visualizer.
- *   - Deep integration with Mod XL (Macro Zoom 2x/3x): microscopic pixel-art detail
- *     (segmented body, moving legs, carried leaf fragments & meat crumbs).
+ *   - Microscopic pixel-art detail (segmented body, moving legs, carried leaf fragments and
+ *     crumbs) wherever one art pixel is `MACRO_FROM_TILE` cells' worth or more: the whole
+ *     local view, and Close Zoom (xl-scale, 2x to 4x) all the more.
  *
  * Renderer-only: zero impact on sim/ determinism or server state.
  */
@@ -53,6 +56,16 @@ export const PHEROMONE_GRID_SIZE = 64;
 export const PHEROMONE_DECAY = 0.14; // Per second evaporation
 export const FOOD_TRAIL_COLOR = 0x2ecc71; // Bioluminescent emerald
 export const ALARM_TRAIL_COLOR = 0xe74c3c; // Warning scarlet
+/** From this many pixels to the cell the ants are drawn with their anatomy. */
+export const MACRO_FROM_TILE = 16;
+/** A foraging ant next to an animal picks up a crumb at this rate a second (per animal). */
+export const SCAVENGE_RATE_PER_S = 6;
+/** Alarm scent a second a large animal near a nest lays down on it, whatever the frame rate. */
+export const INTRUSION_ALARM_PER_S = 15;
+/** The food a nest keeps is counted up to this (the badge has room for five digits). */
+export const MAX_FOOD_STORES = 99999;
+/** How often the scent trails are drawn again while shown, seconds. */
+export const PHEROMONE_REDRAW_S = 0.1;
 
 let formicariumActive = false;
 let pheromoneOverlayActive = false;
@@ -170,6 +183,10 @@ export class FormicariumSystem {
   worldWidth = 64;
   worldHeight = 64;
   initialized = false;
+  /** The land the ants keep to; null until the first land message. */
+  private land: Pick<Land, "width" | "height" | "heights" | "seaLevel"> | null = null;
+  /** Counts every move of a mound, so that a drawing of them knows it is out of date. */
+  layoutVersion = 0;
 
   constructor() {
     this.createColonies();
@@ -238,11 +255,28 @@ export class FormicariumSystem {
     });
   }
 
-  /** Repositions mounds safely onto dry island soil once land data is received. */
+  /** Whether the ground at (x, y) is above the sea; true while no land is known. */
+  isDry(x: number, y: number): boolean {
+    const land = this.land;
+    if (land === null) return true;
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    if (cx < 0 || cx >= land.width || cy < 0 || cy >= land.height) return false;
+    return (land.heights[cy * land.width + cx] ?? 0) > land.seaLevel;
+  }
+
+  /**
+   * Puts the mounds on dry island soil: all of them when land is first received, and later
+   * any whose ground has gone under the sea (a rising sea, or a new continent after the end
+   * of a world); the others stay where they are. A moved colony takes its ants along and
+   * the scent trails, which led to the old place, are wiped.
+   */
   adaptToLand(land: Pick<Land, "width" | "height" | "heights" | "seaLevel">): void {
     this.worldWidth = land.width;
     this.worldHeight = land.height;
-    if (this.initialized) return;
+    // The scene hands the same land object every frame until the next land message.
+    if (land === this.land && this.initialized) return;
+    this.land = land;
 
     const findDrySpot = (startX: number, startY: number): { x: number; y: number } => {
       const sx = Math.max(2, Math.min(land.width - 3, Math.floor(startX)));
@@ -261,7 +295,21 @@ export class FormicariumSystem {
           }
         }
       }
-      return { x: sx, y: sy };
+      // No dry ground near: the nearest land anywhere on the map, however low.
+      let best: { x: number; y: number } | null = null;
+      let bestD = Infinity;
+      for (let y = 0; y < land.height; y++) {
+        for (let x = 0; x < land.width; x++) {
+          if ((land.heights[y * land.width + x] ?? 0) <= land.seaLevel) continue;
+          const d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: x + 0.5, y: y + 0.5 };
+          }
+        }
+      }
+      // A world with no land at all: nothing to be done but stay put.
+      return best ?? { x: sx, y: sy };
     };
 
     const targetSpots = [
@@ -270,7 +318,9 @@ export class FormicariumSystem {
       { x: land.width * 0.5, y: land.height * 0.72 },
     ];
 
+    let moved = false;
     this.colonies.forEach((col, idx) => {
+      if (this.initialized && this.isDry(col.moundX, col.moundY)) return;
       const tgt = targetSpots[idx] ?? { x: 30, y: 30 };
       const dry = findDrySpot(tgt.x, tgt.y);
       col.moundX = dry.x;
@@ -279,9 +329,26 @@ export class FormicariumSystem {
         ant.x = dry.x;
         ant.y = dry.y;
       }
+      moved = true;
     });
-
+    if (moved) {
+      if (this.initialized) this.grid.reset();
+      this.layoutVersion++;
+    }
     this.initialized = true;
+  }
+
+  /** Walk `distance` along the ant's heading; a step from dry land into the sea turns it round. */
+  private step(ant: AntEntity, distance: number): void {
+    const x = ant.x + Math.cos(ant.heading) * distance;
+    const y = ant.y + Math.sin(ant.heading) * distance;
+    // An ant already in the water (the sea rose) may walk out; none walks in.
+    if (this.isDry(ant.x, ant.y) && !this.isDry(x, y)) {
+      ant.heading += Math.PI + (Math.random() - 0.5) * 0.8;
+      return;
+    }
+    ant.x = x;
+    ant.y = y;
   }
 
   update(dtS: number, animals: readonly { id: number; x: number; y: number }[] = []): void {
@@ -296,7 +363,13 @@ export class FormicariumSystem {
         const d = Math.hypot(anim.x - col.moundX, anim.y - col.moundY);
         if (d < 2.5) {
           col.alarmLevel = Math.min(1.0, col.alarmLevel + dtS * 0.5);
-          this.grid.depositAlarm(col.moundX, col.moundY, this.worldWidth, this.worldHeight, 0.5);
+          this.grid.depositAlarm(
+            col.moundX,
+            col.moundY,
+            this.worldWidth,
+            this.worldHeight,
+            INTRUSION_ALARM_PER_S * dtS,
+          );
         }
       }
 
@@ -334,9 +407,8 @@ export class FormicariumSystem {
               ant.heading += (Math.random() - 0.5) * 0.4;
             }
 
-            // Move
-            ant.x += Math.cos(ant.heading) * ant.speed * dtS;
-            ant.y += Math.sin(ant.heading) * ant.speed * dtS;
+            // Move, but not from the land into the sea
+            this.step(ant, ant.speed * dtS);
 
             // Turn back if wandering too far from home island
             const distFromNest = Math.hypot(ant.x - col.moundX, ant.y - col.moundY);
@@ -353,7 +425,7 @@ export class FormicariumSystem {
             // Scavenge chance near animals or random forage
             for (const anim of animals) {
               if (Math.hypot(anim.x - ant.x, anim.y - ant.y) < 1.2) {
-                if (Math.random() < 0.2) {
+                if (Math.random() < 1 - Math.exp(-SCAVENGE_RATE_PER_S * dtS)) {
                   ant.carrying = "food";
                   ant.carryColor = 0xd9534f; // Reddish protein crumb
                   ant.state = "returning";
@@ -387,7 +459,7 @@ export class FormicariumSystem {
 
             if (dist < 0.8) {
               // Deposit payload
-              col.foodStores += 1;
+              col.foodStores = Math.min(MAX_FOOD_STORES, col.foodStores + 1);
               ant.carrying = "none";
               ant.state = "resting";
               ant.restTimerS = 1.0 + Math.random() * 2.0;
@@ -399,8 +471,7 @@ export class FormicariumSystem {
             // Rush outward in defense
             this.grid.depositAlarm(ant.x, ant.y, this.worldWidth, this.worldHeight, 0.4 * dtS * 8);
             ant.heading += (Math.random() - 0.5) * 0.6;
-            ant.x += Math.cos(ant.heading) * (ant.speed * 1.5) * dtS;
-            ant.y += Math.sin(ant.heading) * (ant.speed * 1.5) * dtS;
+            this.step(ant, ant.speed * 1.5 * dtS);
 
             if (col.alarmLevel < 0.1) {
               ant.state = "foraging";
@@ -421,7 +492,7 @@ export class FormicariumMod implements Mod {
     name: "Ant Colonies",
     version: "1.0.0",
     description:
-      "Ant nests, scent trails between nests and food, workers and soldiers, and carrion carried away.",
+      "Ant nests, scent trails, and ants that carry crumbs and leaves home and rush out when a large animal comes near.",
     defaultEnabled: true,
   };
   readonly commands: readonly ModCommand[] = [
@@ -452,6 +523,11 @@ export class FormicariumMod implements Mod {
   private screenWidth = 512;
   private screenHeight = 300;
   private currentTile = 4;
+  /** What the layers were last drawn from: the mounds' layout, and the badge's text. */
+  private moundsVersion = -1;
+  private badgeKey = "";
+  private pheromonesDrawn = false;
+  private sincePheromonesS = Infinity;
 
   constructor() {
     this.groundContainer.addChild(this.moundsGfx, this.pheromonesGfx);
@@ -469,6 +545,8 @@ export class FormicariumMod implements Mod {
 
   enable(): void {
     setFormicariumActive(true);
+    this.moundsVersion = -1;
+    this.sincePheromonesS = Infinity;
     this.groundContainer.visible = true;
     this.overContainer.visible = true;
     this.screenContainer.visible = true;
@@ -483,6 +561,13 @@ export class FormicariumMod implements Mod {
     this.pheromonesGfx.clear();
     this.antsGfx.clear();
     this.badgeGfx.clear();
+    // What it knew while on is stale when it comes back: the overlay, the trails, the stores.
+    setPheromoneOverlayActive(false);
+    formicariumSystem.grid.reset();
+    for (const col of formicariumSystem.colonies) col.foodStores = 0;
+    this.badgeKey = "";
+    this.pheromonesDrawn = false;
+    this.moundsVersion = -1;
   }
 
   isEnabled(): boolean {
@@ -512,7 +597,12 @@ export class FormicariumMod implements Mod {
     formicariumSystem.update(dtS, animals);
 
     this.currentTile = typeof options.tile === "number" && options.tile > 0 ? options.tile : 4;
-    this.drawMounds();
+    // The mounds do not move: drawn again only when one was placed anew.
+    if (this.moundsVersion !== formicariumSystem.layoutVersion) {
+      this.moundsVersion = formicariumSystem.layoutVersion;
+      this.drawMounds();
+    }
+    this.sincePheromonesS += dtS;
     this.drawPheromones();
     this.drawAnts();
     this.drawBadge();
@@ -557,8 +647,16 @@ export class FormicariumMod implements Mod {
   /** Pheromone highway visualization when [I] is toggled. */
   private drawPheromones(): void {
     const g = this.pheromonesGfx;
+    if (!pheromoneOverlayActive) {
+      if (this.pheromonesDrawn) g.clear();
+      this.pheromonesDrawn = false;
+      return;
+    }
+    // The scent fades over seconds: ten drawings a second are plenty.
+    if (this.sincePheromonesS < PHEROMONE_REDRAW_S && this.pheromonesDrawn) return;
+    this.sincePheromonesS = 0;
+    this.pheromonesDrawn = true;
     g.clear();
-    if (!pheromoneOverlayActive) return;
 
     const { grid, worldWidth, worldHeight } = formicariumSystem;
     const cw = worldWidth / grid.size;
@@ -586,13 +684,14 @@ export class FormicariumMod implements Mod {
     }
   }
 
-  /** Ants rendered in world cell units on over layer. Supports Macro Zoom 2x/3x. */
+  /** Ants rendered in world cell units on over layer, with anatomy from `MACRO_FROM_TILE`. */
   private drawAnts(): void {
     const g = this.antsGfx;
     g.clear();
 
     const pixel = 1 / Math.max(1, this.currentTile);
-    const macro = this.currentTile >= 16; // Macro zoom active (2x or 3x)
+    // Anatomy from the local view's own pixel size up: with Close Zoom or without
+    const macro = this.currentTile >= MACRO_FROM_TILE;
 
     for (const col of formicariumSystem.colonies) {
       for (const ant of col.ants) {
@@ -612,7 +711,7 @@ export class FormicariumMod implements Mod {
             g.rect(ax + cos * pixel * 2, ay + sin * pixel * 2, pixel, pixel).fill(ant.carryColor);
           }
         } else {
-          // Macro Zoom 2x/3x: Anatomical pixel-art
+          // Local view and Close Zoom: anatomical pixel-art
           // Gaster / Abdomen (back)
           const gx = ant.x - cos * pixel * 2;
           const gy = ant.y - sin * pixel * 2;
@@ -660,16 +759,18 @@ export class FormicariumMod implements Mod {
     }
   }
 
-  /** Small pixel font badge on screen layer when [I] is toggled. */
+  /** Small pixel font badge on screen layer when [I] is toggled; drawn when its text changes. */
   private drawBadge(): void {
     const g = this.badgeGfx;
-    g.clear();
-    if (!pheromoneOverlayActive) return;
-
     const title = "[I] Formicarium: Pheromone Network";
     const status = `Red: ${formicariumSystem.colonies[0]?.foodStores ?? 0}  Black: ${
       formicariumSystem.colonies[1]?.foodStores ?? 0
     }  Amber: ${formicariumSystem.colonies[2]?.foodStores ?? 0}`;
+    const key = pheromoneOverlayActive ? status : "";
+    if (key === this.badgeKey) return;
+    this.badgeKey = key;
+    g.clear();
+    if (!pheromoneOverlayActive) return;
 
     const textWidth = Math.max(measure(title), measure(status));
     const pad = 4;

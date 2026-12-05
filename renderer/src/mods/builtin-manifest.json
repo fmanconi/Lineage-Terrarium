@@ -14,7 +14,7 @@
   {
     "id": "christmas-yule",
     "name": "Winter Holidays",
-    "description": "Snowfall, lights on the trees, a star, and hats on the animals.",
+    "description": "Snowfall, lights on the trees, a star, and hats on the animals. Off unless switched on; with no choice saved it comes on by itself from 1 December to 10 January.",
     "default": false
   },
   {
@@ -32,25 +32,25 @@
   {
     "id": "footprints-trails",
     "name": "Footprints and Trails",
-    "description": "Animals leave footprints, routes wear into game trails, and grazing marks crop pasture.",
+    "description": "Animals leave footprints, and the routes they take wear into game trails.",
     "default": true
   },
   {
     "id": "health-bars",
     "name": "Health & Stats Bars",
-    "description": "Telemetry bars (Health, Stamina, Hunger, Thirst) in smart, always, or focused mode. Toggle mode with [H].",
+    "description": "Bars over the animals (hunger, health, stamina, thirst) in smart, always or focused mode, with [H]. Hunger is the simulation's energy; the others are drawn from what the animal does, not simulated.",
     "default": true
   },
   {
     "id": "seasons-flair",
     "name": "Seasonal Details",
-    "description": "Falling leaves in autumn, petals in spring, warmer light in summer.",
+    "description": "Falling leaves in autumn, blossom and pollen in spring, frost flecks in winter, a few motes in summer.",
     "default": true
   },
   {
     "id": "eco-heatmap",
     "name": "Data Overlays",
-    "description": "Maps over the scene of plant cover, animal numbers and grazing.",
+    "description": "Maps over the scene of plant cover, animal numbers and where animals have been.",
     "default": false
   },
   {
@@ -68,7 +68,7 @@
   {
     "id": "formicarium",
     "name": "Ant Colonies",
-    "description": "Ant nests, scent trails between nests and food, workers and soldiers, and carrion carried away.",
+    "description": "Ant nests, scent trails, and ants that carry crumbs and leaves home and rush out when a large animal comes near.",
     "default": true
   },
   {
