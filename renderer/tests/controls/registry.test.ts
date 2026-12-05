@@ -211,10 +211,12 @@ describe("mods in the registry", () => {
       "biophony-soundscape:0",
       "xl-scale:z",
       "formicarium:i",
-      "fauna-analyst:e",
+      "fauna-analyst:x",
       "explorer-cctv:w,a,s,d,ArrowUp,ArrowDown,ArrowLeft,ArrowRight",
       "explorer-cctv:1,2,3,4",
       "explorer-cctv:Shift+1,Shift+2,Shift+3,Shift+4",
+      "explorer-cctv:r",
+      "explorer-cctv:t",
     ]);
     // Every conflict there could be among the scene and the built-in mods.
     const clashes = mods.commands.conflicts(false).map((c) => ({
@@ -252,20 +254,25 @@ describe("what the registry draws", () => {
   it("the help lists the live keys by group, and the mods' keys while on", () => {
     const mods = new ModRegistry(memoryStorage());
     describeCore(mods.commands);
-    mods.register(new FaunaAnalystMod());
+    // A mod of the user's that took the key the Data Overlays have (no two built-in do).
+    mods.register(
+      new KeyedMod("rival", [
+        { name: "next", keys: ["o"], label: "Rival", help: "Rival: next", context: "scene" },
+      ]),
+    );
     const eco = new EcoHeatmapMod();
     mods.register(eco);
     mods.initAll(CTX);
     const texts = (): string[] => helpRows(mods.commands).map((r) => r.text);
     expect(texts()).toContain("View");
-    expect(texts().some((t) => t.startsWith("Fauna Analyst"))).toBe(true);
+    expect(texts().some((t) => t.startsWith("Rival"))).toBe(true);
     expect(texts().some((t) => t.startsWith("Data Overlays"))).toBe(false); // off by default
     mods.setModEnabled("eco-heatmap", true);
     const rows = helpRows(mods.commands, (s) => mods.getMod(s)?.meta.name ?? s);
-    // Each has its own key now (Data Overlays took O off Fauna Analyst's E): nothing to warn of.
-    expect(rows.some((r) => r.kind === "warning")).toBe(false);
-    expect(texts().some((t) => t.startsWith("Data Overlays"))).toBe(true);
-    expect(texts().some((t) => t.startsWith("Fauna Analyst"))).toBe(true);
+    expect(rows[0]).toEqual({
+      kind: "warning",
+      text: "Key O: Mod rival has it, Data Overlays never get it",
+    });
     const picture = paintHelp(rows, 0);
     expect(picture.width).toBeGreaterThan(400);
     expect(rows.length).toBeGreaterThan(HELP_ROWS - 10);

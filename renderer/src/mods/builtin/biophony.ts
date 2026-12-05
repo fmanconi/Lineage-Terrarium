@@ -16,13 +16,15 @@
  */
 import { Container, Graphics } from "pixi.js";
 import { draw, measure } from "../../pixelfont";
+import type { Subject } from "../../director";
 import type { StorageLike } from "../../settings";
-import { MODS_STORAGE_KEY } from "../registry";
 import type { Mod, ModCommand, ModContext, ModLayers, ModMetadata } from "../types";
 
 export const BIOPHONY_STORAGE_KEY = "lineage_biophony_settings_v1";
 /** Seconds between two thunder rumbles at least: a storm lasts many frames, one rumble each. */
 export const THUNDER_COOLDOWN_S = 8;
+/** The gestures a browser lets audio start on. */
+const GESTURES = ["pointerdown", "keydown", "click", "touchstart"] as const;
 
 export interface BiophonySettings {
   volume: number; // 0.0 to 1.0
@@ -45,6 +47,7 @@ export interface AudioContextLike {
   readonly sampleRate: number;
   readonly currentTime: number;
   resume(): Promise<void>;
+  suspend(): Promise<void>;
   close(): Promise<void>;
   createGain(): GainNodeLike;
   createBiquadFilter(): BiquadFilterLike;
@@ -99,6 +102,31 @@ export interface OscillatorLike {
   stop(when?: number): void;
 }
 
+/**
+ * A noise buffer of `durationS` seconds that loops without a click. `fill` writes a
+ * stretch a fade longer than the buffer; its extra tail is folded (equal power) onto the
+ * head, so that the buffer's first frame is what follows its last in the stretch: where
+ * the loop jumps from the last frame to the first, the signal is continuous.
+ */
+export function loopedNoise(
+  ctx: AudioContextLike,
+  durationS: number,
+  fill: (data: Float32Array) => void,
+): AudioBufferLike {
+  const samples = Math.floor(ctx.sampleRate * durationS);
+  const fade = Math.min(2048, Math.floor(samples / 4));
+  const stretch = new Float32Array(samples + fade);
+  fill(stretch);
+  const buffer = ctx.createBuffer(1, samples, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  data.set(stretch.subarray(0, samples));
+  for (let i = 0; i < fade; i++) {
+    const turn = ((i / fade) * Math.PI) / 2;
+    data[i] = (stretch[i] ?? 0) * Math.sin(turn) + (stretch[samples + i] ?? 0) * Math.cos(turn);
+  }
+  return buffer;
+}
+
 export class BiophonyEngine {
   private ctx: AudioContextLike | null = null;
   private masterGain: GainNodeLike | null = null;
@@ -120,14 +148,73 @@ export class BiophonyEngine {
    * desktop miniature plays the island in its place). */
   private held = false;
 
+  /** Whether the sound may play: the mod is on. Off, the context is suspended (it renders
+   * nothing) and no listener waits for a gesture. */
+  private powered = true;
+  /** The nodes are built once per context. */
+  private built = false;
+  /** The gesture handler waiting on `window` to unlock a suspended context, if any. */
+  private unlock: (() => void) | null = null;
+
   constructor(customContext: AudioContextLike | null = null) {
     this.ctx = customContext;
   }
 
-  init(storage: StorageLike | null = null): void {
+  /**
+   * Load the settings and, unless `lazy`, bring the audio up. A mod that may start off
+   * passes `lazy`: nothing is made until `setPowered(true)`.
+   */
+  init(storage: StorageLike | null = null, lazy = false): void {
     this.storage = storage;
     this.loadSettings();
+    if (!lazy) this.wake();
+  }
 
+  /**
+   * Let the sound play (true) or stop it altogether (false): off, the context is
+   * suspended, so the audio thread renders nothing, and the gesture listeners are gone.
+   * The muted setting is not touched: it is the listener's choice and outlives this.
+   */
+  setPowered(powered: boolean): void {
+    this.powered = powered;
+    if (powered) {
+      this.wake();
+      this.applyMasterGain();
+      void this.resume();
+    } else {
+      this.applyMasterGain();
+      this.stopListening();
+      void this.ctx?.suspend().catch(() => undefined);
+    }
+  }
+
+  isPowered(): boolean {
+    return this.powered;
+  }
+
+  /** Browsers keep a context suspended until a gesture: resume it at the first one. */
+  private listenForGesture(): void {
+    if (this.unlock !== null || typeof window === "undefined") return;
+    const unlock = (): void => {
+      void this.resume().then(() => {
+        if (this.ctx?.state !== "suspended") this.stopListening();
+      });
+    };
+    this.unlock = unlock;
+    for (const type of GESTURES) window.addEventListener(type, unlock, { passive: true });
+  }
+
+  private stopListening(): void {
+    const unlock = this.unlock;
+    if (unlock === null) return;
+    this.unlock = null;
+    if (typeof window !== "undefined") {
+      for (const type of GESTURES) window.removeEventListener(type, unlock);
+    }
+  }
+
+  /** The context, its nodes and the gesture listener; each made once, whenever asked. */
+  private wake(): void {
     // Auto-discover browser Web Audio if available and none injected
     if (this.ctx === null && typeof window !== "undefined") {
       const AudioCtx =
@@ -142,25 +229,16 @@ export class BiophonyEngine {
       }
     }
 
-    if (this.ctx) {
+    if (this.ctx && !this.built) {
+      this.built = true;
       this.setupNodes();
     }
-
-    // Register user gesture unlocks for Web Audio autoplay policy
-    if (typeof window !== "undefined") {
-      const unlockAudio = (): void => {
-        void this.resume();
-      };
-      window.addEventListener("pointerdown", unlockAudio, { passive: true });
-      window.addEventListener("keydown", unlockAudio, { passive: true });
-      window.addEventListener("click", unlockAudio, { passive: true });
-      window.addEventListener("touchstart", unlockAudio, { passive: true });
-    }
+    this.listenForGesture();
   }
 
-  /** Resume the audio context if suspended by browser autoplay policy */
+  /** Resume the audio context if suspended by browser autoplay policy (and the sound is on). */
   async resume(): Promise<void> {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.powered) return;
     if (this.ctx.state === "suspended") {
       try {
         await this.ctx.resume();
@@ -246,7 +324,7 @@ export class BiophonyEngine {
 
   private applyMasterGain(): void {
     if (!this.masterGain || !this.ctx) return;
-    const target = this.settings.muted || this.held ? 0 : this.settings.volume;
+    const target = this.settings.muted || this.held || !this.powered ? 0 : this.settings.volume;
     try {
       this.masterGain.gain.setValueAtTime(target, this.ctx.currentTime);
     } catch {
@@ -357,55 +435,40 @@ export class BiophonyEngine {
    * Deep and smooth without high-frequency harshness, simulating organic wind and sea surf.
    */
   private createBrownNoiseBuffer(ctx: AudioContextLike, durationS: number): AudioBufferLike {
-    const samples = Math.floor(ctx.sampleRate * durationS);
-    const buffer = ctx.createBuffer(1, samples, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let lastOut = 0.0;
-
-    for (let i = 0; i < samples; i++) {
-      const white = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.02 * white) / 1.02;
-      data[i] = lastOut * 3.0;
-    }
-
-    // Smooth boundary crossfade to avoid loop seams
-    const fadeSamples = Math.min(2048, Math.floor(samples / 4));
-    for (let i = 0; i < fadeSamples; i++) {
-      const alpha = i / fadeSamples;
-      const startVal = data[i] ?? 0;
-      const endVal = data[samples - 1 - (fadeSamples - 1 - i)] ?? 0;
-      data[i] = startVal * alpha + endVal * (1 - alpha);
-    }
-    return buffer;
+    return loopedNoise(ctx, durationS, (data) => {
+      let lastOut = 0.0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.02 * white) / 1.02;
+        data[i] = lastOut * 3.0;
+      }
+    });
   }
 
   /**
    * Pink noise buffer (1/f) for rainfall texture.
    */
   private createPinkNoiseBuffer(ctx: AudioContextLike, durationS: number): AudioBufferLike {
-    const samples = Math.floor(ctx.sampleRate * durationS);
-    const buffer = ctx.createBuffer(1, samples, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let b0 = 0,
-      b1 = 0,
-      b2 = 0,
-      b3 = 0,
-      b4 = 0,
-      b5 = 0,
-      b6 = 0;
-
-    for (let i = 0; i < samples; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.969 * b2 + white * 0.153852;
-      b3 = 0.8665 * b3 + white * 0.3104856;
-      b4 = 0.55 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.016898;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.12;
-      b6 = white * 0.115926;
-    }
-    return buffer;
+    return loopedNoise(ctx, durationS, (data) => {
+      let b0 = 0,
+        b1 = 0,
+        b2 = 0,
+        b3 = 0,
+        b4 = 0,
+        b5 = 0,
+        b6 = 0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.969 * b2 + white * 0.153852;
+        b3 = 0.8665 * b3 + white * 0.3104856;
+        b4 = 0.55 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.016898;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.12;
+        b6 = white * 0.115926;
+      }
+    });
   }
 
   /**
@@ -535,30 +598,6 @@ export class BiophonyEngine {
       gain.connect(this.masterGain);
       osc.start(now);
       osc.stop(now + 0.09);
-    } catch {
-      // Audio safety
-    }
-  }
-
-  /** Trigger subtle procedural grass rustle / flocking footstep */
-  triggerFootsteps(): void {
-    if (!this.ctx || !this.masterGain || this.settings.muted) return;
-    try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      const now = this.ctx.currentTime;
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(110 + Math.random() * 30, now);
-      osc.frequency.exponentialRampToValueAtTime(40, now + 0.04);
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.06, now + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.05);
     } catch {
       // Audio safety
     }
@@ -705,35 +744,26 @@ export class BiophonyMod implements Mod {
   init(ctx: ModContext): void {
     this.screenWidth = ctx.width;
     this.screenHeight = ctx.height;
-    biophonyEngine.init(ctx.storage);
-
-    // One-time migration: ensure mod is activated even if older storage defaulted to false
-    const migrationKey = "lineage_biophony_enabled_v2";
-    if (ctx.storage.getItem(migrationKey) !== "1") {
-      try {
-        ctx.storage.setItem(migrationKey, "1");
-        const raw = ctx.storage.getItem(MODS_STORAGE_KEY);
-        const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-        if (parsed["biophony-soundscape"] !== true) {
-          parsed["biophony-soundscape"] = true;
-          ctx.storage.setItem(MODS_STORAGE_KEY, JSON.stringify(parsed));
-        }
-      } catch {
-        // Storage safety
-      }
-    }
+    // Lazy: the audio context, its three looping sources and the gesture listeners are made
+    // when the mod is switched on, not before. Whether the mod is on is the registry's to
+    // say (it keeps it, with the other mods'); the mute is the listener's, kept apart.
+    biophonyEngine.init(ctx.storage, true);
   }
 
   enable(): void {
     setBiophonyActive(true);
-    biophonyEngine.setMuted(false);
+    biophonyEngine.setPowered(true);
     this.screenContainer.visible = true;
-    void biophonyEngine.resume();
   }
 
+  /** Off: no sound, the audio thread suspended, no listener left on `window`. */
   disable(): void {
+    this.teardown();
+  }
+
+  private teardown(): void {
     setBiophonyActive(false);
-    biophonyEngine.setMuted(true);
+    biophonyEngine.setPowered(false);
     this.toastTimerS = 0;
     this.toastGfx.clear();
     this.screenContainer.visible = false;
@@ -841,8 +871,8 @@ export class BiophonyMod implements Mod {
     this.peepCooldownS = Math.max(0, this.peepCooldownS - dtS);
 
     if (Array.isArray(options.animals)) {
-      type Anim = { fighting?: boolean; young?: boolean };
-      for (const a of options.animals as Anim[]) {
+      // The scene's `Subject`s: `fighting` and `young` are set only when true.
+      for (const a of options.animals as Pick<Subject, "fighting" | "young">[]) {
         if (a.fighting && this.roarCooldownS <= 0) {
           biophonyEngine.triggerRoar();
           this.roarCooldownS = 5.0;

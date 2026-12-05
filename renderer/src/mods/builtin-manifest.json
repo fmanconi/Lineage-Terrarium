@@ -74,13 +74,13 @@
   {
     "id": "fauna-analyst",
     "name": "Fauna Analyst",
-    "description": "Scientific ecosystem diagnostics: vectors, population heatmaps, hunting kill zones, and pack territories. Cycle mode with [E].",
-    "default": true
+    "description": "Ecosystem diagnostics from where the animals are: a population heatmap and each species' range. Cycle the layer with [X].",
+    "default": false
   },
   {
     "id": "explorer-cctv",
     "name": "Explorer & Wildlife CCTV",
-    "description": "Manual camera controls (WASD/arrows/drag), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and Patrol mode.",
+    "description": "Manual camera controls (WASD or arrows; R gives the camera back), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and a patrol through them (T).",
     "default": true
   }
 ]

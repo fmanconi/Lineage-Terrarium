@@ -13,6 +13,11 @@
  *
  * Displays a subtle, elegant pixel-art documentary badge describing what caught
  * the camera's attention, and dynamically modulates shot durations.
+ *
+ * Choosing is split in two (the director looks ahead every frame, and must not use up
+ * what it only looks at): `peekEvent`/`peekNext` choose and change nothing; `commit` is
+ * called when the camera really cuts to the choice, and only then the event is spent and
+ * the badge lit.
  */
 import { draw, measure } from "../../pixelfont";
 import type { Scene, Subject } from "../../director";
@@ -24,18 +29,32 @@ export type DramaticEventType =
 export interface DramaticEvent {
   id: string;
   type: DramaticEventType;
+  /** The animal it is about (> 0), or <= 0 for an event known only by its place (x, y). */
   subjectId: number;
   x: number;
   y: number;
   score: number;
   label: string;
+  /** Scene seconds (the mod's own clock, `update`'s) when it was recorded. */
   timestamp: number;
   durationS: number;
 }
 
+/** What the camera would go to: the animal, the event behind it (null: none, a fallback). */
+export interface DramaticChoice {
+  subject: Subject;
+  event: DramaticEvent | null;
+}
+
 const EVENT_TTL_S = 35;
+/** Two events of one kind about one animal (or one place) within this are one. */
+const DEDUP_S = 5;
+/** Events without an animal (clashes, courtships: their place only) closer than this are one. */
+const DEDUP_CELLS = 4;
 const BADGE_DISPLAY_S = 6;
 const FADE_S = 0.5;
+/** The most events the radar keeps; the oldest go first. */
+const RADAR_MAX = 25;
 
 // Frame and card colors matching Lineage UI
 const FRAME_EDGE = 0x3e2418;
@@ -52,7 +71,10 @@ export class DramaticDirectorEngine {
   private activeEvent: DramaticEvent | null = null;
   private activeLabel: string | null = null;
   private labelTimer = 0;
-  private lastSubjectId: number | null = null;
+  /** Scene seconds: what `update` was given, summed (never the wall clock). */
+  private clock = 0;
+  /** Makes each event's id its own. */
+  private serial = 0;
 
   isActive(): boolean {
     return this.active;
@@ -73,20 +95,31 @@ export class DramaticDirectorEngine {
     return this.labelTimer > 0 ? this.activeLabel : null;
   }
 
+  /** The events waiting on the radar (oldest first). */
+  pending(): readonly DramaticEvent[] {
+    return this.events;
+  }
+
   /** Queue a dramatic event into the director's radar. */
   recordEvent(event: Omit<DramaticEvent, "timestamp">): void {
     if (!this.active) return;
-    const now = performance.now() / 1000;
-    // Discard duplicates for the same subject within 5s
+    const now = this.clock;
+    // Discard duplicates: the same kind about the same animal, or (events with no animal)
+    // at the same place, within a few seconds.
     const dup = this.events.find(
-      (e) => e.type === event.type && e.subjectId === event.subjectId && now - e.timestamp < 5,
+      (e) =>
+        e.type === event.type &&
+        now - e.timestamp < DEDUP_S &&
+        (event.subjectId > 0
+          ? e.subjectId === event.subjectId
+          : e.subjectId <= 0 && Math.hypot(e.x - event.x, e.y - event.y) < DEDUP_CELLS),
     );
     if (dup !== undefined) return;
 
     this.events.push({ ...event, timestamp: now });
-    // Keep radar pruned to newest 25 events
-    if (this.events.length > 25) {
-      this.events.splice(0, this.events.length - 25);
+    // Keep radar pruned to the newest events
+    if (this.events.length > RADAR_MAX) {
+      this.events.splice(0, this.events.length - RADAR_MAX);
     }
   }
 
@@ -101,53 +134,56 @@ export class DramaticDirectorEngine {
   ): void {
     if (slots > 0) {
       this.recordEvent({
-        id: `mut-${id}-${Math.round(performance.now())}`,
+        id: `mut-${id}-${this.serial++}`,
         type: "mutation",
         subjectId: id,
         x,
         y,
         score: 100,
-        label: species > 0 ? "Nuova Mutazione Ereditaria" : "Nuova Mutazione Rara",
+        label: species > 0 ? "New Inherited Mutation" : "New Rare Mutation",
         durationS: 45,
       });
     } else {
       this.recordEvent({
-        id: `birth-${id}-${Math.round(performance.now())}`,
+        id: `birth-${id}-${this.serial++}`,
         type: "birth",
         subjectId: id,
         x,
         y,
         score: 85,
-        label: parentId !== undefined ? "Nuova Nascita" : "Nuova Creatura",
+        label: parentId !== undefined ? "New Birth" : "New Creature",
         durationS: 38,
       });
     }
   }
 
-  /** Register a territorial clash or pack skirmish. */
+  /**
+   * Register a territorial clash or pack skirmish. Ids of 0 (the layer does not name them)
+   * leave it known by its place, (x, y): the camera goes to the animal nearest to it.
+   */
   recordClash(idA: number, idB: number, x: number, y: number): void {
     this.recordEvent({
-      id: `clash-${idA}-${idB}-${Math.round(performance.now())}`,
+      id: `clash-${idA}-${idB}-${this.serial++}`,
       type: "clash",
       subjectId: idA,
       x,
       y,
       score: 80,
-      label: "Scontro tra branchi",
+      label: "Pack Clash",
       durationS: 40,
     });
   }
 
-  /** Register courtship / mating pair. */
+  /** Register courtship / mating pair (ids of 0: known by their place, as `recordClash`). */
   recordCourtship(idA: number, idB: number, x: number, y: number): void {
     this.recordEvent({
-      id: `court-${idA}-${idB}-${Math.round(performance.now())}`,
+      id: `court-${idA}-${idB}-${this.serial++}`,
       type: "courtship",
       subjectId: idA,
       x,
       y,
       score: 70,
-      label: "Corteggiamento",
+      label: "Courtship",
       durationS: 35,
     });
   }
@@ -155,39 +191,44 @@ export class DramaticDirectorEngine {
   /** Register a predation pursuit. */
   recordHunt(hunterId: number, preyId: number, x: number, y: number): void {
     this.recordEvent({
-      id: `hunt-${hunterId}-${preyId}-${Math.round(performance.now())}`,
+      id: `hunt-${hunterId}-${preyId}-${this.serial++}`,
       type: "hunt",
       subjectId: hunterId,
       x,
       y,
       score: 82,
-      label: "Caccia e Predazione",
+      label: "Hunt and Predation",
       durationS: 38,
     });
   }
 
-  /** Register an animal death. */
-  recordDeath(id: number, cause: string, killerId?: number, x = 0, y = 0): void {
+  /**
+   * Register an animal death. A kill is the killer's (it is alive, the camera can go to
+   * it). Any other death is known by its place: the one who died is gone from the scene,
+   * so the camera goes to the animal nearest to where it fell; without a place, it is
+   * not registered.
+   */
+  recordDeath(id: number, cause: string, killerId?: number, x?: number, y?: number): void {
     if (cause === "killed" && killerId !== undefined) {
       this.recordEvent({
-        id: `kill-${id}-${Math.round(performance.now())}`,
+        id: `kill-${id}-${this.serial++}`,
         type: "hunt",
         subjectId: killerId,
-        x,
-        y,
+        x: x ?? 0,
+        y: y ?? 0,
         score: 82,
-        label: "Predazione Riuscita",
+        label: "Successful Kill",
         durationS: 35,
       });
-    } else {
+    } else if (x !== undefined && y !== undefined) {
       this.recordEvent({
-        id: `death-${id}-${Math.round(performance.now())}`,
+        id: `death-${id}-${this.serial++}`,
         type: "death",
-        subjectId: id,
+        subjectId: -1,
         x,
         y,
         score: 60,
-        label: cause === "starved" ? "Fine Vita: Inedia" : "Fine Ciclo Naturale",
+        label: cause === "starved" ? "End of Life: Starvation" : "End of Life: Natural Causes",
         durationS: 32,
       });
     }
@@ -197,14 +238,14 @@ export class DramaticDirectorEngine {
   recordDisaster(kind: string, x: number, y: number): void {
     const label =
       kind === "volcano"
-        ? "Eruzione Vulcanica"
+        ? "Volcanic Eruption"
         : kind === "crater"
-          ? "Impatto di Meteorite"
+          ? "Meteorite Impact"
           : kind === "earthquake"
-            ? "Faglia Sismica"
-            : "Fulmine e Incendio";
+            ? "Seismic Fault"
+            : "Lightning and Fire";
     this.recordEvent({
-      id: `disaster-${kind}-${Math.round(performance.now())}`,
+      id: `disaster-${kind}-${this.serial++}`,
       type: "disaster",
       subjectId: -1,
       x,
@@ -215,51 +256,58 @@ export class DramaticDirectorEngine {
     });
   }
 
-  /** Choose the next subject based on dramatic scoring. */
-  chooseNext(scene: Scene, without: number | null, random: () => number): Subject | null {
-    if (!this.active) return null;
-    const now = performance.now() / 1000;
-    this.prune(now);
-
-    // Filter events where the animal is alive or can be located by proximity
-    const valid = this.events.filter((e) => {
-      if (e.subjectId === without) return false;
-      if (e.subjectId > 0) return scene.subjects.some((s) => s.id === e.subjectId);
-      return scene.subjects.length > 0;
-    });
-
-    if (valid.length > 0) {
-      // Pick the highest scoring event (with slight jitter for variety among equals)
-      valid.sort((a, b) => b.score - a.score + (random() * 5 - 2.5));
-      const chosen = valid[0];
-      if (chosen !== undefined) {
-        let subject: Subject | null = null;
-        if (chosen.subjectId > 0) {
-          subject = scene.subjects.find((s) => s.id === chosen.subjectId) ?? null;
-        } else {
-          let bestDist = Infinity;
-          for (const s of scene.subjects) {
-            if (s.id === without) continue;
-            const d = Math.hypot(s.x - chosen.x, s.y - chosen.y);
-            if (d < bestDist) {
-              bestDist = d;
-              subject = s;
-            }
-          }
-        }
-        if (subject !== null) {
-          this.activeEvent = chosen;
-          this.activeLabel = chosen.label;
-          this.labelTimer = BADGE_DISPLAY_S;
-          this.lastSubjectId = subject.id;
-          const idx = this.events.indexOf(chosen);
-          if (idx >= 0) this.events.splice(idx, 1);
-          return subject;
-        }
+  /**
+   * The animal an event leads to now: its own, if it is in the scene; for an event known
+   * by its place, the nearest one there (never `without`). Null if there is none.
+   */
+  private subjectOf(event: DramaticEvent, scene: Scene, without: number | null): Subject | null {
+    if (event.subjectId > 0) {
+      if (event.subjectId === without) return null;
+      return scene.subjects.find((s) => s.id === event.subjectId) ?? null;
+    }
+    let subject: Subject | null = null;
+    let bestDist = Infinity;
+    for (const s of scene.subjects) {
+      if (s.id === without) continue;
+      const d = Math.hypot(s.x - event.x, s.y - event.y);
+      if (d < bestDist) {
+        bestDist = d;
+        subject = s;
       }
     }
+    return subject;
+  }
 
-    // Fallback: pick the most lively or interesting creature available
+  /**
+   * The best event the camera can go to now, if any: the highest score (a little jitter
+   * to vary among equals, drawn once for each event) among those whose animal is in the
+   * scene or can be found by place. Changes nothing: `commit` it when the camera cuts.
+   */
+  peekEvent(scene: Scene, without: number | null, random: () => number): DramaticChoice | null {
+    if (!this.active) return null;
+    this.prune(this.clock);
+    const ranked = this.events.map((event) => ({
+      event,
+      rank: event.score + (random() * 5 - 2.5),
+    }));
+    ranked.sort((a, b) => b.rank - a.rank);
+    for (const { event } of ranked) {
+      const subject = this.subjectOf(event, scene, without);
+      if (subject !== null) return { subject, event };
+    }
+    return null;
+  }
+
+  /**
+   * What the camera would go to: the best event, else (the fallback) a lively animal, with
+   * narrative continuity (a neighbour or the same species as the one it leaves). Changes
+   * nothing: `commit` it when the camera cuts.
+   */
+  peekNext(scene: Scene, without: number | null, random: () => number): DramaticChoice | null {
+    const event = this.peekEvent(scene, without, random);
+    if (event !== null) return event;
+    if (!this.active) return null;
+
     const candidates = scene.subjects.filter((s) => s.id !== without);
     if (candidates.length === 0) return null;
 
@@ -273,22 +321,43 @@ export class DramaticDirectorEngine {
       );
       if (near.length > 0) pool = near;
     }
+    const subject = pool[Math.floor(random() * pool.length)];
+    return subject === undefined ? null : { subject, event: null };
+  }
 
-    const chosen = pool[Math.floor(random() * pool.length)] ?? null;
-    if (chosen !== null) {
+  /**
+   * The camera goes to `choice`: its event is spent (it is not offered again), the badge
+   * names it, and `currentFollowTime` reads it. With no event, the badge shows the species
+   * for a moment.
+   */
+  commit(choice: DramaticChoice): void {
+    if (!this.active) return;
+    const { subject, event } = choice;
+    if (event !== null) {
+      this.activeEvent = event;
+      this.activeLabel = event.label;
+      this.labelTimer = BADGE_DISPLAY_S;
+      const idx = this.events.indexOf(event);
+      if (idx >= 0) this.events.splice(idx, 1);
+    } else {
       this.activeEvent = null;
-      this.activeLabel = chosen.species > 0 ? `Osservazione Fauna #${chosen.species}` : null;
-      this.labelTimer = chosen.species > 0 ? 3.5 : 0;
-      this.lastSubjectId = chosen.id;
+      this.activeLabel = subject.species > 0 ? `Wildlife Watch #${subject.species}` : null;
+      this.labelTimer = subject.species > 0 ? 3.5 : 0;
     }
-    return chosen;
+  }
+
+  /** Choose the next subject based on dramatic scoring, and go to it (`peekNext` + `commit`). */
+  chooseNext(scene: Scene, without: number | null, random: () => number): Subject | null {
+    const choice = this.peekNext(scene, without, random);
+    if (choice === null) return null;
+    this.commit(choice);
+    return choice.subject;
   }
 
   /** Returns an urgent event (score >= 85) if one is waiting and differs from the current shot. */
   peekUrgent(scene: Scene, currentSubjectId: number | null): DramaticEvent | null {
     if (!this.active) return null;
-    const now = performance.now() / 1000;
-    this.prune(now);
+    this.prune(this.clock);
     const urgent = this.events.find((e) => {
       if (e.score < 85) return false;
       if (e.subjectId === currentSubjectId) return false;
@@ -312,6 +381,7 @@ export class DramaticDirectorEngine {
   }
 
   update(dtS: number): void {
+    this.clock += dtS;
     if (this.labelTimer > 0) {
       this.labelTimer = Math.max(0, this.labelTimer - dtS);
     }
@@ -356,6 +426,13 @@ export class DramaticBadge {
     style.display = "none";
     style.zIndex = "15";
     this.element.dataset.testid = "dramatic-badge";
+  }
+
+  /** Gone at once (the mod is off: nothing would update it to fade away). */
+  hide(): void {
+    this.alpha = 0;
+    this.paintedText = null;
+    this.element.style.display = "none";
   }
 
   update(dtS: number): void {
@@ -455,7 +532,10 @@ export class DramaticDirectorMod implements Mod {
   private badge: DramaticBadge | null = null;
 
   init(ctx: ModContext): void {
-    if (typeof document !== "undefined") {
+    // The desktop miniature (`?pip`) shows the scene alone: no badge there.
+    const miniature =
+      typeof location !== "undefined" && new URLSearchParams(location.search).has("pip");
+    if (typeof document !== "undefined" && !miniature) {
       this.badge = new DramaticBadge(ctx.width, ctx.height);
       ctx.frame?.appendChild?.(this.badge.element);
     }
@@ -467,6 +547,8 @@ export class DramaticDirectorMod implements Mod {
 
   disable(): void {
     setDramaticDirectorActive(false);
+    // Nothing updates the badge once the mod is off: it would stay where it was.
+    this.badge?.hide();
   }
 
   isEnabled(): boolean {

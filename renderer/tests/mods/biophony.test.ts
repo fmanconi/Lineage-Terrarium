@@ -22,6 +22,9 @@ function createMockAudioContext(): AudioContextLike & { logs: string[] } {
     async resume() {
       logs.push("resume");
     },
+    async suspend() {
+      logs.push("suspend");
+    },
     async close() {
       logs.push("close");
     },

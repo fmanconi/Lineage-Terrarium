@@ -83,6 +83,8 @@ export interface PackState {
   /** Seconds left of a face-off's stare, and where its rival's head was. */
   stare: number;
   rival: Point;
+  /** Whom it faces off with (null: none): a face-off ends if that one is gone. */
+  rivalOf: PackMember | null;
   /** It lost the face-off: it backs away once the stare is over. */
   retreats: boolean;
   /** Seconds before it may face off again. */
@@ -175,7 +177,7 @@ function middleOf(members: readonly PackMember[]): Point {
 }
 
 export function newPackState(): PackState {
-  return { mode: null, stare: 0, rival: { x: 0, y: 0 }, retreats: false, rest: 0 };
+  return { mode: null, stare: 0, rival: { x: 0, y: 0 }, rivalOf: null, retreats: false, rest: 0 };
 }
 
 function headOf(member: PackMember): Point | undefined {
@@ -410,6 +412,7 @@ export function updatePackDynamics<M extends PackMember>(
         one.pack.rest = restTime;
         one.pack.rival.x = other.x;
         one.pack.rival.y = other.y;
+        one.pack.rivalOf = one === a ? b : a;
         one.pack.retreats = loses;
         facing.add(one);
       }
@@ -419,10 +422,20 @@ export function updatePackDynamics<M extends PackMember>(
   }
 
   const goal: Point = { x: 0, y: 0 };
+  const alive = new Set<PackMember>(living);
   for (const member of living) {
     const motion = member.motion as Motion;
     const head = headOf(member) as Point;
     const state = member.pack;
+    // The rival died (or left) during the stare: there is nobody to stare at or back
+    // away from; it does not stand looking at an empty place, nor retreat from nothing.
+    if (state.rivalOf !== null && !alive.has(state.rivalOf)) {
+      state.stare = 0;
+      state.retreats = false;
+      state.rivalOf = null;
+    }
+    // Over (the stare played out, the back-away begun): no reference to a rival is kept.
+    if (state.stare <= 0 && !state.retreats) state.rivalOf = null;
     const was = state.mode;
     state.mode = motion.mode;
     // Busy, or called away by the sim: a face-off under way is dropped.
