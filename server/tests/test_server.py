@@ -19,7 +19,7 @@ from lineage_device.fake import FakeDevice
 from lineage_device.interface import Presence, ViewPressed
 from lineage_server.island import Island
 from lineage_server.protocol import SCHEMA_PATH
-from lineage_server.server import Server
+from lineage_server.server import Server, origin_allowed
 from lineage_server.settings import DEFAULT_SETTINGS, load_settings
 from lineage_server.store import Store
 from lineage_sim.config import parse_config
@@ -73,9 +73,11 @@ async def _next(client: ClientConnection, kind: str) -> list[dict[str, Any]]:
                 return got
 
 
-async def _get(url: str, method: str = "GET") -> tuple[int, bytes]:
+async def _get(
+    url: str, method: str = "GET", headers: dict[str, str] | None = None
+) -> tuple[int, bytes]:
     def fetch() -> tuple[int, bytes]:
-        req = urllib.request.Request(url, method=method)
+        req = urllib.request.Request(url, method=method, headers=headers or {})
         try:
             with urllib.request.urlopen(req, timeout=WAIT_S) as response:
                 return response.status, response.read()
@@ -255,6 +257,62 @@ def test_a_client_that_goes_is_forgotten(tmp_path: Path, path: str) -> None:
         async with asyncio.timeout(WAIT_S):
             while server.clients:
                 await asyncio.sleep(0.01)
+
+    _serve(tmp_path, test)
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "allowed"),
+    [
+        (None, "terrarium.local:8080", True),  # curl, a script: no web page behind it
+        ("http://127.0.0.1:8080", "127.0.0.1:8080", True),
+        ("http://127.0.0.1:5173", "192.168.1.50:8080", True),  # the Windows viewer's own page
+        ("http://localhost:8080", "localhost:8080", True),
+        ("http://192.168.1.50:8080", "192.168.1.50:8080", True),
+        ("http://100.101.102.103:8080", "100.101.102.103:8080", True),  # Tailscale
+        ("http://[::1]:8080", "[::1]:8080", True),
+        ("http://terrarium.local:8080", "terrarium.local:8080", True),  # the page's own host
+        ("https://evil.example", "127.0.0.1:8080", False),
+        ("https://evil.example", "192.168.1.50:8080", False),
+        ("http://8.8.8.8", "192.168.1.50:8080", False),  # a public address
+        ("null", "127.0.0.1:8080", False),  # a sandboxed frame, a local file
+        ("file://", "127.0.0.1:8080", False),
+        ("not an origin", "127.0.0.1:8080", False),
+        ("https://evil.example", None, False),
+    ],
+)
+def test_the_buttons_post_is_for_pages_of_the_desk_or_its_network(
+    origin: str | None, host: str | None, allowed: bool
+) -> None:
+    assert origin_allowed(origin, host) is allowed
+
+
+def test_a_web_page_elsewhere_cannot_press_the_button_through_the_browser(tmp_path: Path) -> None:
+    async def test(server: Server, clock: HandClock, device: FakeDevice) -> None:
+        base = f"http://127.0.0.1:{server.port}"
+        async with connect(f"ws://127.0.0.1:{server.port}/stream") as desk:
+            await _next(desk, "creatures")
+            code, body = await _get(base + "/god-power")
+            initial = json.loads(body)
+            if not initial["ready"]:
+                clock.now += int(initial["remaining_ms"]) + MINUTE
+                await _next(desk, "sky")
+            assert json.loads((await _get(base + "/god-power"))[1])["ready"] is True
+
+            # What a page on another site sends for a plain cross-site POST: the browser
+            # adds its Origin. The server refuses it and the power is not spent.
+            for origin in ("https://evil.example", "null", "http://8.8.8.8"):
+                code, body = await _get(
+                    base + "/god-power", method="POST", headers={"Origin": origin}
+                )
+                assert code == 403, origin
+                assert json.loads(body) == {"error": "bad_origin"}
+            assert json.loads((await _get(base + "/god-power"))[1])["ready"] is True
+
+            # The kiosk's own page (same host) and a script with no Origin both can.
+            code, body = await _get(base + "/god-power", method="POST", headers={"Origin": base})
+            assert code == 200
+            assert json.loads(body)["invoked"] is True
 
     _serve(tmp_path, test)
 
