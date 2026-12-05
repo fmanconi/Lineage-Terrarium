@@ -51,6 +51,7 @@ sync when behaviour changes.
 lineage/
 ├── CLAUDE.md                 # this file
 ├── README.md
+├── LICENSE, NOTICE           # Apache 2.0; the NOTICE credits upstream and says this is a modified fork
 ├── docs/
 │   ├── design/               # spec: concept, creatures, plants, terrain, chronicle, presence
 │   ├── decisions/            # ADRs: NNNN-short-title.md (context, decision, consequences)
@@ -78,7 +79,8 @@ lineage/
 │   │       ├── schema.py     # versioned, serialisable state
 │   │       ├── io.py         # save/load (compressed), atomic writes handled by caller
 │   │       └── migrations/   # vN_to_vN+1.py, one file per bump, never edited after release
-│   ├── config/default.toml   # every tunable lives here, documented inline
+│   ├── config/default.toml   # every tunable lives here, documented inline; terrarium.toml and
+│   │                         #   fast_life.toml are whole copies with a few changes (terrarium.toml's header lists them)
 │   └── tests/                # fauna_site.py: hand-built site shared by fauna scenario tests
 ├── tools/                    # dev-only CLIs (not deployed)
 │   ├── fastforward.py        # run N sim-years headless for M seeds → runs/<id>/
@@ -153,12 +155,14 @@ lineage/
 │                             #   and s1-board.sh: S1's board session), setup.sh,
 │                             #   kiosk, backups, tailscale; terrarium-kiosk.sh and the
 │                             #   lineage-terrarium-* units: the screensaver on any Linux
-│                             #   machine (ADR 0025)
+│                             #   machine (ADR 0025); legacy/: the first machine's own units,
+│                             #   scripts and config, kept until it is moved over
 ├── mockups/                  # HTML mockups and enclosure concepts (reference only)
 ├── reports/                  # committed milestone reports (HTML + metrics.json), see §7
 ├── runs/                     # gitignored raw fast-forward output
 ├── hardware/                 # LATER: bom/, electrical/, cad/ (see §10)
-└── .github/workflows/        # ci.yml (fast), nightly.yml (long runs), journal.yml
+└── .github/workflows/        # ci.yml (fast), nightly.yml (long runs, on demand: see §5);
+                              #   journal.yml comes with S5
 ```
 
 Do not create directories outside this layout without updating this file.
@@ -210,10 +214,12 @@ Do not create directories outside this layout without updating this file.
   - `uv sync` — install the workspace (Python 3.11, all members, dev tools)
   - `uv run ruff check . && uv run ruff format --check . && uv run pyright` — lint/format/types
   - `uv run pytest -m "not slow"` — fast suite (CI on every push)
-  - `uv run pytest -m slow` — long statistical tests (nightly)
-  - `uv run pytest -m criteria` — M11's nightly check: the tuned island, 3 years × 20
+  - `uv run pytest -m slow` — long statistical tests (on demand: in this fork
+    `nightly.yml` runs only from the Actions tab, because the slow suite ran past GitHub's
+    6-hour limit and failed every night)
+  - `uv run pytest -m criteria` — M11's check: the tuned island, 3 years × 20
     seeds, judged on every criterion at once (`tools/tests/test_m11_criteria.py`; its own
-    nightly job; about 8 minutes on 20 cores)
+    job in `nightly.yml`, on demand too; about 8 minutes on 20 cores)
   - `uv run python -m tools.fastforward --years 3 --seeds 20 --out runs/<id>`
     (`--save-days 30` for long statistical runs; `--power-cut-day N` to test resume;
     `--set fauna.learning=false` to change one config key for an ablation;
