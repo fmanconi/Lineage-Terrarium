@@ -1,0 +1,28 @@
+Lineage: Terrarium
+Copyright 2026 fmanconi (modifications and additions listed below)
+
+This product is a modified fork of Lineage, https://github.com/mlisi1/Lineage,
+Copyright Michele Lisi and the Lineage contributors, released under the Apache
+License, Version 2.0 (see LICENSE). The simulation engine, the renderer, the
+design documents and the milestones' reports are their work; this fork builds on them.
+
+Under section 4(b) of the License: the files of this repository were changed from
+the original Lineage. The changes are recorded commit by commit in the git history
+and in the decisions docs/decisions/0024-renderer-mod-framework.md,
+docs/decisions/0025-fork-lineage-terrarium.md and docs/decisions/0026-needs.md.
+In outline, this fork:
+
+  - renames what a user sees or runs to "Lineage: Terrarium" (the Python packages
+    lineage_sim, lineage_server and lineage_device keep their original names);
+  - adds a standalone desktop app (lineage_server.desktop, the launcher, the tray
+    icon, Picture-in-Picture, fullscreen, snapshots) and its fast-life mode and
+    400-year bootstrap;
+  - adds a client-side mod framework and mod menu, the Naturalist's Field Guide and
+    a circadian solar cycle with a sleep veil in the renderer;
+  - adds the screensaver / kiosk deployment for any Linux machine (deploy/terrarium-*,
+    sim/config/terrarium.toml, docs/terrarium-kiosk.md);
+  - adds the needs of the creatures (thirst, fresh water, memory of places, groups,
+    fights), switched off in the default configuration (ADR 0026).
+
+Source files that were changed from the original are not individually marked; the
+history of each file (`git log --follow <file>`) shows who changed what and when.

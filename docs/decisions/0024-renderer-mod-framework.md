@@ -12,7 +12,7 @@ Furthermore, future features and community enhancements should be modular, self-
 ## Decision
 
 1. **Client-side Mod Framework in `renderer/src/mods/`**:
-   - The simulation engine (`sim/`) remains pure, deterministic, and untouched (ADR 0001).
+   - The simulation engine (`sim/`) remains pure, deterministic, and untouched (CLAUDE.md §4.1–4.2).
    - Mods live strictly in the client renderer (`renderer/src/mods/`).
    - Every mod implements a lightweight `Mod` interface with metadata, lifecycle hooks (`init`, `enable`, `disable`), optional update ticks, and optional event handlers (`onKey`, `onPointer`).
 
