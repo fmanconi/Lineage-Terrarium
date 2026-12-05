@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Lineage launcher on Linux: pick a world under data/, the pace (fast-life x90 or
-# true real time x1) and the user mods, then launch the desktop app
+# Lineage launcher on Linux: pick a game under data/, how its time runs (simulated,
+# x10 to x360 with a day of 20 minutes to 2 hours, or live x1) and the mods, then launch the desktop app
 # (lineage_server.desktop). Opens a pywebview window when pywebview is installed,
 # otherwise the default browser. Windows: Lineage-Launcher.cmd at the repo's root.
 #

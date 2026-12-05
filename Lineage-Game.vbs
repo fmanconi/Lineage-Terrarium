@@ -1,4 +1,5 @@
-' Windowless desktop launcher for Lineage (Standalone Fast-Life Software Mode)
+' Windowless start of the desktop app on data\game-fast-life, with no launcher in between
+' (Lineage-Game.cmd without its console window). It uses the shared preferences, not a game's own.
 Option Explicit
 Dim fso, rootDir, pyw, py, cmd, shell
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -16,5 +17,5 @@ ElseIf fso.FileExists(py) Then
     cmd = """" & py & """ -m lineage_server.desktop"
     shell.Run cmd, 0, False
 Else
-    MsgBox "Ambiente Python (.venv) non trovato in: " & rootDir, vbCritical, "Lineage"
+    MsgBox "Python environment (.venv) not found in: " & rootDir & vbCrLf & "Run ""uv sync"" in that folder first.", vbCritical, "Lineage"
 End If
