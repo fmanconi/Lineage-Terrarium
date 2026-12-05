@@ -57,18 +57,20 @@ menu is open), `pip` (the desktop app's floating miniature).
 | CCTV | W A S D, arrows | Move the camera by hand | scene |
 | | 1–4 | Go to a saved place | scene |
 | | Shift+1–4 | Save this place | scene |
+| | R | Give the camera back to the director | scene |
+| | T | Patrol the saved places, or stop | scene |
 | Close Zoom | Z | 1x to 4x on the animal followed | local view |
 | Health bars | H | Smart, always or focused | scene |
 | Ant Colonies | I | Show or hide the scent trails | scene |
 | Data Overlays | O | Next map (cover, animals, where they have been, off) | scene |
-| Fauna Analyst | E | Next diagnostic layer | scene |
+| Fauna Analyst (off by default) | X | Next layer (density, ranges, off) | scene |
 
 ## Known conflicts
 
 - None among the built-in mods and the core keys: a test (`tests/controls/registry.test.ts`)
-  fails if two of them claim the same key. (Data Overlays used to share **E** with Fauna
-  Analyst, and the first registered took it; it has **O** now.) A user mod's keys can still
-  clash: the mod menu shows it, and the first registered answers.
+  fails if two of them claim the same key (Data Overlays moved from **E** to **O**, Fauna
+  Analyst from **E** to **X**). A user mod's keys can still clash: the mod menu shows it,
+  and the first registered answers.
 - **1–3** and **[ ]** mean something in the field guide and something else in the scene
   (CCTV, Soundscape); the contexts keep them apart, because the guide takes every key
   while open.
