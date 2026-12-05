@@ -165,6 +165,26 @@ describe("Health Bars mod", () => {
     expect(mod.trackedCount).toBeLessThanOrEqual(2);
   });
 
+  it("copes with an empty herd and with thousands of animals", () => {
+    const mod = new HealthBarsMod();
+    mod.enable();
+    mod.setMode("always");
+    mod.update(0.1, { view: "local", animals: [] });
+    expect(drawsFor(mod)).toBe(0);
+    const herd = Array.from({ length: 3000 }, (_, id) => ({
+      id,
+      x: (id % 100) + 0.5,
+      y: Math.floor(id / 100) + 0.5,
+      energy: id % 16,
+    }));
+    mod.update(0.1, { view: "middle", animals: herd });
+    expect(mod.trackedCount).toBe(3000);
+    expect(drawsFor(mod)).toBeGreaterThan(0);
+    // The herd shrinks to one: what is kept shrinks with it
+    mod.update(0.1, { view: "middle", animals: herd.slice(0, 1) });
+    expect(mod.trackedCount).toBe(1);
+  });
+
   it("an empty frame leaves nothing drawn", () => {
     const mod = new HealthBarsMod();
     mod.enable();
