@@ -32,7 +32,7 @@
   {
     "id": "footprints-trails",
     "name": "Footprints and Trails",
-    "description": "Animals leave footprints, routes wear into game trails, and grazing marks crop pasture.",
+    "description": "Animals leave footprints, and the routes they take wear into game trails.",
     "default": true
   },
   {
