@@ -6,7 +6,7 @@
 # e lancia Chromium a tutto schermo in modalità kiosk su PC Ubuntu / Debian ("smerdino").
 #
 # Uso:
-#   ./deploy/smerdino-kiosk.sh [--data /path/to/data] [--build]
+#   ./deploy/legacy/smerdino-kiosk.sh [--data /path/to/data] [--build]
 #
 # Alla chiusura (Ctrl+C o kill), invia SIGTERM al server per effettuare
 # il salvataggio atomico finale dello stato dell'isola prima di uscire.
@@ -15,10 +15,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 DATA_DIR="${LINEAGE_DATA:-$HOME/lineage-data}"
-CONFIG_FILE="${LINEAGE_CONFIG:-$REPO_DIR/sim/config/smerdino.toml}"
+CONFIG_FILE="${LINEAGE_CONFIG:-$SCRIPT_DIR/smerdino.toml}"
 DIST_DIR="$REPO_DIR/renderer/dist-kiosk"
 PORT="${LINEAGE_PORT:-8080}"
 URL="http://localhost:${PORT}/?cap=30"
