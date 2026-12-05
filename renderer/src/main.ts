@@ -537,22 +537,12 @@ async function start(): Promise<void> {
     if (message.type === "creatures") {
       lastCreatures = message;
       if (isDramaticDirectorActive()) {
-        for (const born of message.born) {
-          const sp = herd.speciesOf(born.id) ?? 0;
-          const pos = herd.whereOf(born.id);
-          dramaticDirector.recordBirth(
-            born.id,
-            born.parent,
-            born.slots ?? 0,
-            sp,
-            pos?.x ?? 0,
-            pos?.y ?? 0,
-          );
-        }
+        // The dead are still in the herd here (`herd.receive` below removes them): where
+        // they fell is known now. The born are not: they are recorded after it.
         if (message.died) {
           for (const dead of message.died) {
             const pos = herd.whereOf(dead.id);
-            dramaticDirector.recordDeath(dead.id, dead.cause, dead.by, pos?.x ?? 0, pos?.y ?? 0);
+            dramaticDirector.recordDeath(dead.id, dead.cause, dead.by, pos?.x, pos?.y);
           }
         }
       }
@@ -576,6 +566,20 @@ async function start(): Promise<void> {
     }
     landscape.receive(message);
     herd.receive(message);
+    if (message.type === "creatures" && isDramaticDirectorActive()) {
+      // Now the newborn are in the herd: their species and place are known.
+      for (const born of message.born) {
+        const pos = herd.whereOf(born.id);
+        dramaticDirector.recordBirth(
+          born.id,
+          born.parent,
+          born.slots ?? 0,
+          herd.speciesOf(born.id) ?? 0,
+          pos?.x ?? 0,
+          pos?.y ?? 0,
+        );
+      }
+    }
     atmosphere.receive(message);
     ambient.receive(message);
     leaves.receive(message);
