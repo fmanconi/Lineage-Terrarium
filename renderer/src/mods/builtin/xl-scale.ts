@@ -75,7 +75,7 @@ export class XlScaleMod implements Mod {
       name: "zoom",
       keys: ["z"],
       label: "Zoom",
-      help: "Close Zoom: 1x, 2x, 3x on the animal followed (or the mouse wheel)",
+      help: "Close Zoom: 1x to 4x on the animal followed (or the mouse wheel)",
       group: "view",
       context: "local-view",
     },
