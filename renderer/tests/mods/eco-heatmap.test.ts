@@ -44,33 +44,34 @@ describe("Data Overlays Mod", () => {
     expect(isHeatmapActive()).toBe(false);
   });
 
-  it("cycles diagnostic modes with [E] hotkey, and leaves [H] alone", () => {
+  it("cycles diagnostic modes with the [O] hotkey, and leaves [H] and [E] to the others", () => {
     const mod = new EcoHeatmapMod();
     mod.enable();
     expect(heatmapSystem.mode).toBe("flora");
 
     expect(mod.onKey?.(key("h"))).toBe(false);
+    expect(mod.onKey?.(key("e"))).toBe(false);
     expect(heatmapSystem.mode).toBe("flora");
 
-    // Press E -> fauna
-    const handled1 = mod.onKey?.(key("e"));
+    // Press O -> fauna
+    const handled1 = mod.onKey?.(key("o"));
     expect(handled1).toBe(true);
     expect(heatmapSystem.mode).toBe("fauna");
 
-    // Press E -> activity
-    const handled2 = mod.onKey?.(key("E"));
+    // Press O -> activity
+    const handled2 = mod.onKey?.(key("O"));
     expect(handled2).toBe(true);
     expect(heatmapSystem.mode).toBe("activity");
 
-    // Press E -> off
-    const handled3 = mod.onKey?.(key("e"));
+    // Press O -> off
+    const handled3 = mod.onKey?.(key("o"));
     expect(handled3).toBe(true);
     expect(heatmapSystem.mode).toBe("off");
     expect(isHeatmapActive()).toBe(false);
 
     // Still on in the menu: the next press brings the flora back
     expect(mod.isEnabled()).toBe(true);
-    expect(mod.onKey?.(key("e"))).toBe(true);
+    expect(mod.onKey?.(key("o"))).toBe(true);
     expect(heatmapSystem.mode).toBe("flora");
     expect(isHeatmapActive()).toBe(true);
   });
@@ -163,13 +164,49 @@ describe("Data Overlays Mod", () => {
   });
 
   it("samples flora grid properly", () => {
-    const cells = new Float32Array(HEATMAP_GRID_SIZE * HEATMAP_GRID_SIZE);
-    cells[5 * HEATMAP_GRID_SIZE + 5] = 0.85;
-
-    heatmapSystem.setFloraFromWorld(cells, HEATMAP_GRID_SIZE, HEATMAP_GRID_SIZE);
+    const size = HEATMAP_GRID_SIZE;
+    const heights = new Float32Array(size * size).fill(0.8);
+    const biomass = new Uint8Array(size * size);
+    biomass[5 * size + 5] = 217; // 0.85 of 255
+    heatmapSystem.setFloraFromLand({ width: size, height: size, heights, seaLevel: 0.3, biomass });
     heatmapSystem.mode = "flora";
 
     expect(heatmapSystem.sampleIntensity(5, 5)).toBeCloseTo(0.85, 2);
     expect(heatmapSystem.sampleIntensity(20, 20)).toBe(0);
+  });
+
+  it("the activity map follows the seconds spent, not the frames drawn", () => {
+    const run = (fps: number): number => {
+      heatmapSystem.reset();
+      const dt = 1 / fps;
+      // An animal stands in one cell for 2 seconds.
+      for (let k = 0; k < 2 * fps; k++) heatmapSystem.recordFauna([{ x: 10, y: 10 }], 64, 64, dt);
+      heatmapSystem.mode = "activity";
+      return heatmapSystem.sampleIntensity(10, 10);
+    };
+    expect(run(30)).toBeCloseTo(run(60), 5);
+    // And two seconds are not enough to saturate it, which a per-frame gain did in under one.
+    expect(run(30)).toBeLessThan(0.5);
+  });
+
+  it("forgets what it learnt while off: old hotspots do not come back", () => {
+    const mod = new EcoHeatmapMod();
+    mod.init(ctx);
+    mod.enable();
+    for (let k = 0; k < 200; k++) {
+      mod.update(0.1, { animals: [{ x: 10, y: 10 }] });
+    }
+    heatmapSystem.mode = "activity";
+    expect(heatmapSystem.sampleIntensity(10, 10)).toBeGreaterThan(0.5);
+    mod.disable();
+    mod.enable();
+    heatmapSystem.mode = "activity";
+    expect(heatmapSystem.sampleIntensity(10, 10)).toBe(0);
+  });
+
+  it("declares a key no other built-in mod uses, and says so in its help", () => {
+    const mod = new EcoHeatmapMod();
+    expect(mod.commands[0]?.keys).toEqual(["o"]);
+    expect(mod.commands[0]?.help).not.toContain("grazing");
   });
 });
