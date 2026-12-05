@@ -197,9 +197,9 @@ Runs behind the report stay in `runs/` (gitignored): `m11-report-*`, `m11-tuned-
 
 ### Starting R5 (final rendering pass and device benchmark)
 
-- **Branch**: in a worktree of its own, so that M11 keeps `/home/elechim/Lineage`:
+- **Branch**: in a worktree of its own, so that M11 keeps `~/Lineage`:
   `git worktree add -b r5-final ../Lineage-r5 main`; announce it on the coordination board
-  (`/home/elechim/Lineage-coord/`, next free ADR 0022). Spec: CLAUDE.md §8 R5; ADR 0010
+  (`~/Lineage-coord/`, next free ADR 0022). Spec: CLAUDE.md §8 R5; ADR 0010
   (views judged), ADR 0013/0014 (the cosy look), ADR 0021 (the atmosphere and what R5
   measures), `deploy/README.md` and `deploy/board-setup.md` (the board).
 - **Ask the owner first**: what in the look to tune together (R4's atmosphere is final by the
@@ -215,7 +215,7 @@ Runs behind the report stay in `runs/` (gitignored): `m11-report-*`, `m11-tuned-
 
 ### R5 (closed; handoff kept for R6 and S7)
 
-- **Where**: worktree `/home/elechim/Lineage-r5`, branch `r5-final` (from main 80e4a4c);
+- **Where**: worktree `~/Lineage-r5`, branch `r5-final` (from main 80e4a4c);
   ADR 0022 (decisions round by round, references); coordination board `r5.md`. No other
   R5 worktree is open: hunting, wind, sleep and the bush pieces were built in their own
   (`r5-hunt`, `r5-wind`, `r5-sleep`, `r5-puffs`) and merged into `r5-final` on 2026-10-24.
@@ -304,7 +304,7 @@ Runs behind the report stay in `runs/` (gitignored): `m11-report-*`, `m11-tuned-
   (`script.ts` the acts, `showcase.ts` the director, `overlay.ts` captions and counter,
   `meter.ts` frame reports), `?showcase` in `main.ts`, `tools/showcase.py` (+ tests),
   `deploy/lineage-showcase@.service` and `showcase.sh` (installed on the board; the
-  browser's profile in `~/.lineage-showcase`). Board: `lineage@192.168.1.50`.
+  browser's profile in `~/.lineage-showcase`). Board: `lineage@<board-address>`.
 - **Next, in order**:
   1. The owner's verdict on the trailer's look: one loop filmed on the PC with
      `?showcase&film&quiet&speed=120&seed=1` (a Playwright page stepped with
@@ -444,9 +444,9 @@ below was taken in scope by the owner. Tests waited until the look was called fi
 
 ### Starting R4 (atmosphere)
 
-- **Branch**: in a worktree of its own, so that M11 keeps `/home/elechim/Lineage`:
+- **Branch**: in a worktree of its own, so that M11 keeps `~/Lineage`:
   `git worktree add -b r4-atmosphere ../Lineage-r4 main`; announce it and claim the next
-  ADR on the coordination board (`/home/elechim/Lineage-coord/`, next free ADR 0021).
+  ADR on the coordination board (`~/Lineage-coord/`, next free ADR 0021).
   Spec: CLAUDE.md §8 R4; `docs/design/renderer.md`, `presence.md` (light), ADR 0016 (light
   and god powers), ADR 0020 (the camera).
 - **Deliver**: day/night tint from presence, glow pass, seasons, weather of events, the
@@ -549,7 +549,7 @@ below was taken in scope by the owner. Tests waited until the look was called fi
   world and goes on in the next one. Cumulative series (fauna tallies, `species_ever`)
   restart there; read them with the `world` series, and count endings with
   `worlds_ended`. Earlier worlds are in `runs/<id>/archives/`.
-- Next free ADR: 0019 (claim it in `/home/elechim/Lineage-coord/README.md`).
+- Next free ADR: 0019 (claim it in `~/Lineage-coord/README.md`).
 
 ### M10 closed (merged into `main` at `af98573`, 2026-10-20)
 
@@ -712,13 +712,13 @@ under `--schedule office` (ADR 0016).
   Accept: `[2–15]` notable entries per sim-month median; no event type > 30 %.
 - **Machine**: other simulations share this PC; pass `--jobs 8`–`10` to fast-forward
   (the default is every core). A 20-seed × 3-year run takes about 10 min at 10 jobs.
-- Next free ADR: 0017 (check `/home/elechim/Lineage-coord/README.md`).
+- Next free ADR: 0017 (check `~/Lineage-coord/README.md`).
 
 
 ### R2 closed (merged into `main` at `0168618`, 2026-10-19)
 
-Worked in `/home/elechim/Lineage-r2` (branch `r2-creatures`, which merged M7 and then
-main with R1); notes with the other agents in `/home/elechim/Lineage-coord/`.
+Worked in `~/Lineage-r2` (branch `r2-creatures`, which merged M7 and then
+main with R1); notes with the other agents in `~/Lineage-coord/`.
 
 - **Done and tested on the PC**: renderer 209 unit tests, 22 Playwright tests (the 15
   specimens compared pixel for pixel from the canvas, not from a page screenshot);
@@ -747,8 +747,8 @@ main with R1); notes with the other agents in `/home/elechim/Lineage-coord/`.
 
 ### R1 closed (merged into `main` at `8e51666`, 2026-10-19)
 
-Merged into `main` on 2026-10-19, after M7. Worked in `/home/elechim/Lineage-r1` (branch
-`r1-terrain`); the other agents exchange notes in `/home/elechim/Lineage-coord/` (not in git).
+Merged into `main` on 2026-10-19, after M7. Worked in `~/Lineage-r1` (branch
+`r1-terrain`); the other agents exchange notes in `~/Lineage-coord/` (not in git).
 
 - **Done and tested on the PC**: renderer 166 unit tests, 20 Playwright tests (seven
   snapshots, the leak test); Python fast suite (533); ruff, pyright, eslint, prettier clean.
@@ -812,7 +812,7 @@ State at 2026-10-18, end of M7, for the next session (M8).
 
 R5 and S1 merged into `main` on 2026-10-30 (R5 first). R6 continues from `main`;
 the worktrees `../Lineage-r5` and `../Lineage-s1` are kept. Everything else is merged and
-closed. Agents coordinate through `/home/elechim/Lineage-coord`
+closed. Agents coordinate through `~/Lineage-coord`
 (README with the worktree table and claimed ADR and schema numbers, a status file and an
 inbox per agent); a new milestone adds its row and claims its ADR there. ADRs so far:
 0001–0023; the next free is 0024; the next free schema version is 14.

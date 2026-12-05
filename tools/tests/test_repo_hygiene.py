@@ -119,6 +119,47 @@ def test_unit_files_point_at_files_that_exist() -> None:
     assert seen > 0
 
 
+def test_notice_credits_the_upstream_and_the_readme_says_it_is_modified() -> None:
+    """Apache 2.0 section 4(b): a NOTICE with the attribution, and a modification notice."""
+    notice = (REPO_ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "github.com/mlisi1/Lineage" in notice
+    assert "Michele Lisi" in notice
+    assert "modified" in notice
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "[NOTICE](NOTICE)" in readme
+    assert "modified version of Lineage" in readme
+
+
+def test_docs_carry_no_personal_paths_hosts_or_private_quotes() -> None:
+    """Nothing of one person's machines, nor a private message quoted word for word."""
+    forbidden = ("/home/elechim", "192.168.1.50", "legion", "fai un fork della repo")
+    roots = [REPO_ROOT / "docs", REPO_ROOT / "deploy", REPO_ROOT / "README.md"]
+    paths: list[Path] = []
+    for root in roots:
+        paths += [root] if root.is_file() else sorted(root.rglob("*.md"))
+    hits = [
+        f"{path.relative_to(REPO_ROOT)}: {word}"
+        for path in paths
+        for word in forbidden
+        if word in path.read_text(encoding="utf-8")
+    ]
+    assert hits == []
+
+
+def test_readme_quick_start_names_the_window_packages() -> None:
+    """`uv sync` does not install pywebview or pystray; the README must say how to."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "uv pip install pywebview pystray" in readme
+    assert "pythonw.exe" in readme
+
+
+def test_autoupdate_guide_warns_that_it_runs_pushed_code() -> None:
+    guide = (REPO_ROOT / "docs" / "terrarium-kiosk.md").read_text(encoding="utf-8")
+    assert "This is optional, and it has a price" in guide
+    script = (DEPLOY / "terrarium-update.sh").read_text(encoding="utf-8")
+    assert "WARNING: this runs the code of every new commit" in script
+
+
 def test_terrarium_config_differs_from_default_only_as_its_header_says() -> None:
     """terrarium.toml is a whole copy of default.toml; its header lists the differences."""
     default = _flatten(tomllib.loads((CONFIG / "default.toml").read_text(encoding="utf-8")))
