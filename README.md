@@ -30,13 +30,28 @@ Lineage: Terrarium is a fork of [**Lineage**](https://github.com/mlisi1/Lineage)
 ## Quick start: how to play
 
 **Windows** — after the one-time setup below, double-click **`Lineage-Terrarium.cmd`**.
-The island opens in a window titled *Lineage: Terrarium*; closing it saves the island.
+With the window packages installed (the second step below) the island opens in its own
+window titled *Lineage: Terrarium*; closing the window asks whether to keep the island
+alive in the background (a tray icon) or to save and exit.
 
 One-time setup (needs [uv](https://docs.astral.sh/uv/) and Node 22):
 
 ```sh
 uv sync
+uv pip install pywebview pystray            # the window and the tray icon
 cd renderer && npm ci && npm run build:kiosk
+```
+
+`uv sync` alone does **not** install `pywebview` and `pystray`: they are not declared in
+the workspace yet, so a later `uv sync` removes them again (use `uv sync --inexact`, or run
+the `uv pip install` line again). Without `pywebview` the app opens the island in a browser
+tab instead of a window, and the double-click launcher runs `pythonw.exe`, which has no
+console: closing the tab neither saves nor stops anything, and the server keeps listening
+on port 8080 until you end `pythonw.exe` in the Task Manager, which does not save. In that
+case start it from a terminal so that Ctrl+C saves the island and stops it:
+
+```sh
+.venv\Scripts\python.exe -m lineage_server.desktop --browser
 ```
 
 **Web (development)** — the scene in the browser, with hot reload:
@@ -64,7 +79,7 @@ npm --prefix renderer run dev
 
 A pure, deterministic Python simulation (`sim/`, package `lineage_sim`), a real-time server
 that streams the world over a WebSocket (`server/`), and one PixiJS renderer for the desk,
-the desktop app and the phone (`renderer/`). See [CLAUDE.md](CLAUDE.md) for the
+the desktop app (`renderer/`; the phone app is planned, S3, and does not exist yet). See [CLAUDE.md](CLAUDE.md) for the
 architecture and milestones, [docs/design/](docs/design/) for the spec and
 [docs/decisions/](docs/decisions/) for the decisions. The Python packages keep their
 upstream names (`lineage_sim`, `lineage_server`, `lineage_device`), so saves and tests stay
@@ -79,8 +94,8 @@ uv sync                                   # Python 3.11 workspace: sim, server, 
 uv run pytest -m "not slow"               # fast suite
 uv run ruff check . && uv run pyright     # lint and types
 
-uv run python -m tools.fastforward --years 3 --seeds 20 --out runs/demo
-uv run python -m tools.report M0 --runs runs/demo
+uv run python -m tools.fastforward --years 1 --seeds 2 --out runs/demo   # a short demo run
+uv run python -m tools.report M0 --runs runs/demo --out runs/demo-report # not into reports/
 
 cd renderer && npm ci && npm test && npx playwright test
 npm run dev                               # then / (the scene: V or a click steps the views) or /land.html
@@ -105,5 +120,13 @@ the work of **Michele Lisi**: <https://github.com/mlisi1/Lineage>. On 2026-11-08
 to this independent fork.
 
 Lineage and Lineage: Terrarium are released under the [Apache License 2.0](LICENSE). The
-original copyright and license are kept unchanged; the changes made in this fork are listed
-in its commit history and decisions ([ADR 0025](docs/decisions/0025-fork-lineage-terrarium.md)).
+original copyright and license are kept unchanged.
+
+**This is a modified version of Lineage, not the original.** In the sense of section 4(b)
+of the License, the files of this repository were changed from the upstream project. The
+[NOTICE](NOTICE) file names the original authors and outlines what this fork changed; the
+details are in its commit history and decisions
+([ADR 0024](docs/decisions/0024-renderer-mod-framework.md),
+[ADR 0025](docs/decisions/0025-fork-lineage-terrarium.md),
+[ADR 0026](docs/decisions/0026-needs.md)). Problems with this fork belong to its issue
+tracker, not to the upstream author's.
