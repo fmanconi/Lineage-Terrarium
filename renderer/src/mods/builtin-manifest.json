@@ -80,7 +80,7 @@
   {
     "id": "explorer-cctv",
     "name": "Explorer & Wildlife CCTV",
-    "description": "Manual camera controls (WASD/arrows/drag), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and Patrol mode.",
+    "description": "Manual camera controls (WASD or arrows; R gives the camera back), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and a patrol through them (T).",
     "default": true
   }
 ]

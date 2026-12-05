@@ -1280,7 +1280,8 @@ async function start(): Promise<void> {
       scene.ready = director.looksAhead ? landscape.openTo >= IRIS_FROM : landscape.settled;
       scene.place = scroll.phase === "roll-up" || atmosphere.ending ? null : entry;
       shot = director.update(dtS, scene);
-      if (explorerCctvMod.isFreeRoam()) {
+      // The map shows the whole world: a hand-held camera is for the views that scroll.
+      if (shot.view !== "map" && explorerCctvMod.isFreeRoam()) {
         const target = explorerCctvMod.getTargetPosition();
         if (target) {
           shot = { ...shot, centre: target };
@@ -1497,7 +1498,11 @@ async function start(): Promise<void> {
       const chosen = shot.view === "local" && shot.subject !== null ? shot.subject : null;
       const look = chosen === null ? null : herd.portraitOf(chosen);
       const portrait = look === null ? null : (portraits.of(look) ?? portraits.latestOf(look.id));
-      const following = shot.view === "local" && dark < CARD_DIM && !away ? shot.subject : null;
+      // Nor while the camera is held by hand (CCTV): it is not on the animal.
+      const following =
+        shot.view === "local" && dark < CARD_DIM && !away && !explorerCctvMod.isFreeRoam()
+          ? shot.subject
+          : null;
       const facts =
         following === null || (look !== null && portrait === null) ? null : herd.cardOf(following);
       card.update(dtS, facts === null ? null : { ...facts, portrait }, lamp);
@@ -1555,6 +1560,8 @@ async function start(): Promise<void> {
       light: atmoState.light,
       camX: shot.centre.x,
       camY: shot.centre.y,
+      worldWidth: size.width,
+      worldHeight: size.height,
       focusedId: shot.subject,
     };
     mods.dispatchUpdate(dtS, modOptions);
