@@ -19,6 +19,23 @@ DEPLOY = REPO_ROOT / "deploy"
 CONFIG = REPO_ROOT / "sim" / "config"
 
 
+_BASH = shutil.which("bash")
+
+
+def _bash_works() -> bool:
+    """Whether ``bash`` runs here (on Windows it may be the WSL stub with no distribution)."""
+    bash = shutil.which("bash")
+    if bash is None:
+        return False
+    try:
+        done = subprocess.run(
+            [bash, "-c", "echo ok"], capture_output=True, text=True, timeout=20, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and done.stdout.strip() == "ok"
+
+
 def _tracked_modes() -> dict[str, str]:
     """Git mode of every tracked file under deploy/ (empty when git is not available)."""
     git = shutil.which("git")
@@ -75,21 +92,21 @@ def test_deploy_scripts_do_not_call_commands_in_capitals() -> None:
     assert bad == []
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(not _bash_works(), reason="needs a working bash")
 def test_deploy_shell_scripts_parse() -> None:
     for script in _shell_scripts():
         done = subprocess.run(
-            ["bash", "-n", str(script)], capture_output=True, text=True, check=False
+            [_BASH or "bash", "-n", str(script)], capture_output=True, text=True, check=False
         )
         assert done.returncode == 0, f"{script.name}: {done.stderr}"
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(not _bash_works(), reason="needs a working bash")
 def test_install_shortcuts_writes_the_desktop_file(tmp_path: Path) -> None:
     """Run for real in a scratch HOME: the .desktop file exists and its Exec is quoted."""
     env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
     done = subprocess.run(
-        ["bash", str(DEPLOY / "install-shortcuts.sh")],
+        [_BASH or "bash", str(DEPLOY / "install-shortcuts.sh")],
         env=env,
         capture_output=True,
         text=True,
@@ -99,7 +116,10 @@ def test_install_shortcuts_writes_the_desktop_file(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     desktop = tmp_path / ".local" / "share" / "applications" / "lineage-terrarium.desktop"
     text = desktop.read_text(encoding="utf-8")
-    assert f'Exec="{DEPLOY}/terrarium-launcher.sh"' in text
+    # The path is the script's own (POSIX, even under Git Bash on Windows): check its tail.
+    exec_line = next(line for line in text.splitlines() if line.startswith("Exec="))
+    assert exec_line.startswith('Exec="')
+    assert exec_line.endswith('/deploy/terrarium-launcher.sh"')
     assert os.access(desktop, os.X_OK)
 
 

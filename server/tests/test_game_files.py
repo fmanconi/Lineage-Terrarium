@@ -54,7 +54,7 @@ def test_two_deletions_in_the_same_second_do_not_nest(
     class Frozen:
         UTC = dt.UTC
 
-        class datetime:  # noqa: N801 - stands in for the module's class
+        class datetime:
             @staticmethod
             def now(tz: dt.tzinfo) -> dt.datetime:
                 return dt.datetime(2026, 11, 1, 12, 0, 0, tzinfo=tz)

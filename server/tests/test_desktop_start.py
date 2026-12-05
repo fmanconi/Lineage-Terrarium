@@ -47,6 +47,18 @@ def test_a_refusal_is_in_the_log_not_only_on_a_screen_nobody_sees(
 ) -> None:
     monkeypatch.setattr(desktop, "REPO_ROOT", tmp_path)  # its data/desktop.log
     args = _args(tmp_path, built=False)
-    with caplog.at_level(logging.ERROR, logger="lineage_desktop"), pytest.raises(SystemExit):
-        desktop.main(["--data", str(args.data), "--dist", str(args.dist)])
+    opened: list[logging.Handler] = []
+
+    def config(**kwargs: object) -> None:
+        # pytest has handlers on the root logger, so the real basicConfig would do nothing and
+        # leave the log file open: keep the handlers main() builds and close them after.
+        opened.extend(kwargs["handlers"])  # type: ignore[arg-type]
+
+    monkeypatch.setattr(logging, "basicConfig", config)
+    try:
+        with caplog.at_level(logging.ERROR, logger="lineage_desktop"), pytest.raises(SystemExit):
+            desktop.main(["--data", str(args.data), "--dist", str(args.dist)])
+    finally:
+        for handler in opened:
+            handler.close()
     assert any("Missing renderer build" in r.getMessage() for r in caplog.records)
