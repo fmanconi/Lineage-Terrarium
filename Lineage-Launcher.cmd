@@ -1,5 +1,5 @@
 @echo off
-rem Lineage launcher: pick a world, the pace (fast-life x90 or real time x1) and the mods,
+rem Lineage launcher: pick a game, how its time runs (simulated x10 to x360, or live x1) and the mods,
 rem then launch the desktop app. Without pywebview it opens in the default browser.
 rem Extra arguments go to lineage_server.launcher (e.g. --browser, --data DIR, --mods DIR).
 setlocal
