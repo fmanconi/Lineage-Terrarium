@@ -42,6 +42,7 @@ from typing import Any
 from lineage_sim.state import io
 
 from lineage_server import games
+from lineage_server.desktop import DEFAULT_DIST, DEFAULT_PREFS, SEED_ISLAND_DIR
 from lineage_server.main import DEFAULT_MODS, FAST_LIFE_CONFIG, FAST_LIFE_TIME_SCALE
 from lineage_server.server import MOD_ID, find_mods
 from lineage_server.store import save_instant, write_atomic
@@ -79,6 +80,10 @@ DAY_MINUTES: tuple[float, ...] = (20.0, 60.0, 120.0)
 DEFAULT_DAY_MINUTES = 60.0
 
 Spawn = Callable[[Sequence[str]], int]
+# Where the game writes what it could not say on a screen (it is started with no output).
+GAME_LOG = DEFAULT_DATA / "desktop.log"
+# The processes this launcher started, so it can tell whether one has died (by pid).
+_CHILDREN: dict[int, subprocess.Popen[bytes]] = {}
 
 
 def spawn_detached(command: Sequence[str]) -> int:
@@ -94,7 +99,21 @@ def spawn_detached(command: Sequence[str]) -> int:
         options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
-    return subprocess.Popen(list(command), **options).pid
+    child: subprocess.Popen[bytes] = subprocess.Popen(list(command), **options)
+    _CHILDREN[child.pid] = child
+    return child.pid
+
+
+def process_alive(pid: int) -> bool:
+    """Whether a process this launcher started is still running (True for one it did not
+    start: nothing is known of it)."""
+    child = _CHILDREN.get(pid)
+    return child is None or child.poll() is None
+
+
+def _offered(value: object, offered: tuple[float, ...]) -> bool:
+    """Whether ``value`` is a number (not a boolean, not a string) the launcher offers."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and value in offered
 
 
 def creature_count(save: Path) -> int | None:
@@ -120,13 +139,25 @@ class LauncherApi:
         spawn: Spawn = spawn_detached,
         on_launched: Callable[[], None] = lambda: None,
         today: Callable[[], dt.date] = dt.date.today,
+        alive: Callable[[int], bool] = process_alive,
+        shared_prefs: Path = DEFAULT_PREFS,
+        dist: Path = DEFAULT_DIST,
+        seed_island: Path = SEED_ISLAND_DIR,
     ) -> None:
         self._data = data
         self._mods = mods
         self._spawn = spawn
         self._on_launched = on_launched
         self._today = today
+        self._alive = alive
+        # The preferences the desktop app itself writes (a new game starts from a copy).
+        self._shared_prefs = shared_prefs
+        self._dist = dist
+        self._seed_island = seed_island
         self._counts: dict[tuple[Path, float], int | None] = {}
+        self._build: dict[str, Any] = {"state": "idle", "world": None, "error": None}
+        self._build_lock = threading.Lock()
+        self._last_ping = time.monotonic()
 
     # --- Worlds ---------------------------------------------------------------------------
 
@@ -158,7 +189,7 @@ class LauncherApi:
                 "island_time": None,
                 "saved_at": None,
                 "profile": games.read_profile(folder),
-                "mods": games.mods_state(folder, self._data / "desktop-prefs.json"),
+                "mods": games.mods_state(folder, self._shared_prefs),
             }
             if saves:
                 newest = saves[-1]
@@ -204,15 +235,19 @@ class LauncherApi:
         profile = games.read_profile(folder)
         profile.update(
             mode=mode,
-            speed=speed if mode == "fast" else None,
-            day_minutes=day_minutes if mode == "fast" else None,
+            speed=float(speed) if mode == "fast" and speed is not None else None,
+            day_minutes=float(day_minutes) if mode == "fast" and day_minutes is not None else None,
             fullscreen=bool(fullscreen),
             mods=mods,
         )
         if needs is not None:
             profile["needs"] = needs
         profile["created"] = profile["created"] or games.now()
-        games.write_profile(folder, profile)
+        try:
+            games.write_profile(folder, profile)
+        except OSError as error:
+            log.exception("could not write the profile of %s", name)
+            return {"ok": False, "error": f"could not save {name!r}: {error}"}
         return {"ok": True, "name": name}
 
     def new_game(
@@ -243,7 +278,11 @@ class LauncherApi:
             return {"ok": False, "error": f"no game called {source!r}"}
         if (self._data / name).exists():
             return {"ok": False, "error": f"there is already a game called {name!r}"}
-        games.duplicate(self._data, source, name)
+        try:
+            games.duplicate(self._data, source, name)
+        except OSError as error:
+            log.exception("could not copy %s", source)
+            return {"ok": False, "error": f"could not copy {source!r}: {error}"}
         return {"ok": True, "name": name}
 
     def delete_game(self, name: str) -> dict[str, Any]:
@@ -252,7 +291,15 @@ class LauncherApi:
             return {"ok": False, "error": f"not a game name: {name!r}"}
         if not (self._data / name).is_dir():
             return {"ok": False, "error": f"no game called {name!r}"}
-        moved = games.trash(self._data, name)
+        with self._build_lock:
+            building = self._build["state"] == "building" and self._build["world"] == name
+        if building or games.is_running(self._data / name):
+            return {"ok": False, "error": f"{name!r} is being played: close it first"}
+        try:
+            moved = games.trash(self._data, name)
+        except OSError as error:
+            log.exception("could not delete %s", name)
+            return {"ok": False, "error": f"could not delete {name!r}: {error}"}
         return {"ok": True, "moved_to": str(moved)}
 
     def _check_game(
@@ -271,9 +318,9 @@ class LauncherApi:
         if mode not in MODES:
             return f"not a mode: {mode!r}"
         if mode == "fast":
-            if speed is not None and float(speed) not in SPEEDS:
+            if speed is not None and not _offered(speed, SPEEDS):
                 return f"not a speed: {speed!r}"
-            if day_minutes is not None and float(day_minutes) not in DAY_MINUTES:
+            if day_minutes is not None and not _offered(day_minutes, DAY_MINUTES):
                 return f"not a day length: {day_minutes!r}"
         known = {m["id"] for m in games.builtin_mods()}
         if not isinstance(mods, dict) or any(
@@ -297,9 +344,13 @@ class LauncherApi:
         if not any(m["id"] == mod_id and m["kind"] == "client" for m in self._mods_found()):
             return {"ok": False, "error": f"no client mod {mod_id!r}"}
         path = self._mods / "client" / mod_id / "mod.json"
-        meta = json.loads(path.read_text(encoding="utf-8"))
-        meta["enabled"] = bool(enabled)
-        write_atomic(path, (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode())
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            meta["enabled"] = bool(enabled)
+            write_atomic(path, (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode())
+        except (OSError, ValueError, TypeError) as error:
+            log.exception("could not switch the mod %s", mod_id)
+            return {"ok": False, "error": f"could not change {mod_id!r}: {error}"}
         return {"ok": True, "id": mod_id, "enabled": bool(enabled)}
 
     def _mods_found(self) -> list[dict[str, Any]]:
@@ -345,11 +396,11 @@ class LauncherApi:
         pace: list[str] = []
         if mode == "fast":
             if speed is not None:
-                if not isinstance(speed, int | float) or float(speed) not in SPEEDS:
+                if not _offered(speed, SPEEDS):
                     raise ValueError(f"not a speed: {speed!r}")
                 time_scale = float(speed)
             minutes = DEFAULT_DAY_MINUTES if day_minutes is None else day_minutes
-            if not isinstance(minutes, int | float) or float(minutes) not in DAY_MINUTES:
+            if not _offered(minutes, DAY_MINUTES):
                 raise ValueError(f"not a day length: {day_minutes!r}")
             pace = ["--day-minutes", repr(float(minutes))]
         folder = self._data / world_name
@@ -400,7 +451,10 @@ class LauncherApi:
             # Checked first, so a bad request writes nothing.
             self.command(world_name, chosen, bool(fullscreen), speed, day_minutes)
             assert folder is not None
-            prefs = games.prepare_prefs(folder, self._data / "desktop-prefs.json", profile["mods"])
+            problem = self._cannot_start(world_name, folder)
+            if problem is not None:
+                return {"ok": False, "error": problem}
+            prefs = games.prepare_prefs(folder, self._shared_prefs, profile["mods"])
             needs = bool(profile["needs"])
             config: Path | None = None
             if needs:
@@ -426,7 +480,8 @@ class LauncherApi:
             profile["last_played"] = games.now()
             profile["created"] = profile["created"] or games.now()
             games.write_profile(folder, profile)
-        except ValueError as error:
+        except (ValueError, OSError) as error:
+            log.exception("could not prepare the launch of %s", world_name)
             return {"ok": False, "error": str(error)}
         log.info("launching %s", command)
         try:
@@ -434,12 +489,18 @@ class LauncherApi:
         except OSError as error:
             log.exception("could not start the game")
             return {"ok": False, "error": str(error)}
-        # A game with the needs and no world yet evolves its island first (a few minutes):
-        # the launcher stays open, saying so, until the island's first save is written.
-        building = needs and not self._saves(folder)
+        # A game with no island yet builds one first, and that takes minutes: with the needs
+        # it evolves its creatures under them, and without them it does the same from scratch
+        # when there is no 400-year island to inherit (data/ is not in the repository). The
+        # launcher stays open, saying so, until the island's first save is written.
+        building = not self._saves(folder) and (needs or not self._seed_island_ready())
+        self._set_build("building" if building else "idle", world_name)
         if building:
             threading.Thread(
-                target=self._close_when_saved, args=(folder,), name="launcher-wait", daemon=True
+                target=self._close_when_saved,
+                args=(folder, pid),
+                name="launcher-wait",
+                daemon=True,
             ).start()
         else:
             # Close after the page has had its answer.
@@ -453,15 +514,69 @@ class LauncherApi:
             "building": building,
         }
 
+    def _cannot_start(self, world_name: str, folder: Path) -> str | None:
+        """Why the game cannot be started now, or None: no build of the scene to show (the
+        game would stop at once and say so only in its log) or the game already running."""
+        if not (self._dist / "index.html").is_file():
+            return (
+                f"The scene is not built ({self._dist / 'index.html'} is missing): "
+                "run `npm run build:kiosk` in renderer/ first."
+            )
+        with self._build_lock:
+            building = self._build["state"] == "building" and self._build["world"] == world_name
+        if building or games.is_running(folder):
+            return f"{world_name!r} is already being played (look in the system tray)."
+        return None
+
+    def _seed_island_ready(self) -> bool:
+        """Whether a new game without needs has the 400-year island to inherit."""
+        return bool(self._saves(self._seed_island))
+
+    def _set_build(self, state: str, world: str | None, error: str | None = None) -> None:
+        with self._build_lock:
+            self._build = {"state": state, "world": world, "error": error}
+
+    def build_status(self) -> dict[str, Any]:
+        """How the island being built for the game just launched is doing: ``state`` is
+        ``idle`` (nothing to wait for), ``building``, ``ready`` or ``failed`` (the game
+        stopped before its first save: ``error`` says where to look)."""
+        with self._build_lock:
+            return dict(self._build)
+
+    def seed_island_ready(self) -> bool:
+        """Whether a new game without needs inherits the 400-year island at once (else it
+        builds its own, and the page says so)."""
+        return self._seed_island_ready()
+
+    def ping(self) -> dict[str, Any]:
+        """The browser page's heartbeat: a launcher left behind a closed tab stops itself."""
+        self._last_ping = time.monotonic()
+        return {"ok": True}
+
+    def seconds_since_ping(self) -> float:
+        return time.monotonic() - self._last_ping
+
     # How often, and how long at most, the launcher looks for a new island's first save.
     BUILD_POLL_SECONDS = 2.0
     BUILD_WAIT_SECONDS = 20 * 60.0
 
-    def _close_when_saved(self, folder: Path) -> None:
+    def _close_when_saved(self, folder: Path, pid: int) -> None:
         waited = 0.0
-        while waited < self.BUILD_WAIT_SECONDS and not self._saves(folder):
+        while waited < self.BUILD_WAIT_SECONDS:
+            if self._saves(folder):
+                break
+            if not self._alive(pid):
+                # The game stopped before it had an island: keep the window, say why.
+                log.error("the game of %s stopped before its first save", folder.name)
+                self._set_build(
+                    "failed",
+                    folder.name,
+                    f"The game stopped before its island was ready. See {GAME_LOG} for why.",
+                )
+                return
             time.sleep(self.BUILD_POLL_SECONDS)
             waited += self.BUILD_POLL_SECONDS
+        self._set_build("ready", folder.name)
         self._on_launched()
 
     @staticmethod
@@ -494,8 +609,16 @@ BRIDGE_METHODS = (
     "set_mod_enabled",
     "modes",
     "launch",
+    "build_status",
+    "seed_island_ready",
+    "ping",
 )
 TOKEN_HEADER = "X-Launcher-Token"
+# The most a request's body may be, and how long a launcher in the browser lives with no
+# sign of its page (the page pings every 10 s; a hidden tab's timers can slow to a minute).
+MAX_BODY_BYTES = 1 << 20
+BROWSER_IDLE_SECONDS = 180.0
+BROWSER_POLL_SECONDS = 5.0
 
 
 def bridge_server(api: LauncherApi, page: bytes, token: str) -> ThreadingHTTPServer:
@@ -519,7 +642,11 @@ def bridge_server(api: LauncherApi, page: bytes, token: str) -> ThreadingHTTPSer
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
+                if not 0 <= length <= MAX_BODY_BYTES:
+                    raise ValueError("bad Content-Length")
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError("the body is not an object")
                 args = body.get("args", [])
                 if not isinstance(args, list):
                     raise ValueError("args is not a list")
@@ -527,6 +654,15 @@ def bridge_server(api: LauncherApi, page: bytes, token: str) -> ThreadingHTTPSer
             except (ValueError, TypeError) as error:
                 self._send(
                     HTTPStatus.BAD_REQUEST,
+                    json.dumps({"error": str(error)}).encode(),
+                    "application/json",
+                )
+                return
+            except Exception as error:
+                # Whatever else went wrong: an answer, not a dropped connection.
+                log.exception("the launcher's %s failed", name)
+                self._send(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
                     json.dumps({"error": str(error)}).encode(),
                     "application/json",
                 )
@@ -556,7 +692,12 @@ def _run_in_browser(api: LauncherApi, page: bytes, closed: threading.Event) -> N
     log.info("launcher at %s", url)
     webbrowser.open(url)
     try:
-        closed.wait()
+        # The page's heartbeat keeps the launcher alive; without it (the tab was closed, and
+        # a launcher with no console cannot be stopped with Ctrl+C) it stops itself.
+        while not closed.wait(BROWSER_POLL_SECONDS):
+            if api.seconds_since_ping() > BROWSER_IDLE_SECONDS:
+                log.info("no sign of the launcher's page for %s s: stopping", BROWSER_IDLE_SECONDS)
+                break
     except KeyboardInterrupt:
         pass
     finally:
@@ -564,19 +705,17 @@ def _run_in_browser(api: LauncherApi, page: bytes, closed: threading.Event) -> N
         server.server_close()
 
 
-APP_USER_MODEL_ID = "Federico.Lineage.Terrarium.1"
+APP_USER_MODEL_ID = "Lineage.Terrarium.1"
 
 
 def _set_app_user_model_id() -> None:
     try:
-        import sys
-
         if sys.platform == "win32":
             import ctypes
 
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     except Exception:
-        pass
+        log.debug("could not set the app user model id", exc_info=True)
 
 
 def main(argv: list[str] | None = None) -> None:

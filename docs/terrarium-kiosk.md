@@ -138,6 +138,16 @@ installed for mDNS) and the Windows viewer finds it by itself:
 .\deploy\windows-sync.ps1 -ServerHost 192.168.1.50 -Fullscreen
 ```
 
+**Who can reach it.** The port has no password: anyone on your LAN (or your tailnet) can
+read `/status`, the stream and your mods' files at `/user-mods/`, and can press the god
+power (`POST /god-power`, which spends the week's cooldown). A web page open in a browser
+on any of those machines cannot press it for you: the server refuses a POST whose `Origin`
+is a site outside your network (403, `bad_origin`); `curl` and the kiosk's own page are
+let through. Do not forward the port to the internet. To keep the server to the machine
+itself, set `host = "127.0.0.1"` in `server/config/server.toml` (and then only the kiosk on
+the machine sees it). The desktop app (`lineage_server.desktop`) already listens on the
+loopback only.
+
 ## 9. Update
 
 ```bash
