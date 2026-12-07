@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from lineage_sim.state import io
 
@@ -99,7 +99,9 @@ def spawn_detached(command: Sequence[str]) -> int:
         options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
-    child: subprocess.Popen[bytes] = subprocess.Popen(list(command), **options)
+    # No text mode is asked for, so the pipes are bytes; the options' dict hides that from
+    # the type checker, which would otherwise pick Popen[str].
+    child = cast("subprocess.Popen[bytes]", subprocess.Popen(list(command), **options))
     _CHILDREN[child.pid] = child
     return child.pid
 

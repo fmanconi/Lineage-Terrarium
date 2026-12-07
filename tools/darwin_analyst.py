@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-import numpy as np
 
-from lineage_sim.state.io import loads
+import numpy as np
 from lineage_sim.fauna.genome import Gene
+from lineage_sim.state.io import loads
 
 
 def analyze(save_path: Path):
@@ -22,7 +22,7 @@ def analyze(save_path: Path):
     t_years = t_days / 365.0
 
     print("=" * 60)
-    print(f" REPORT EVOLUTIVO — THE DARWIN EXTENSION")
+    print(" REPORT EVOLUTIVO — THE DARWIN EXTENSION")
     print(f" Tempo simulato: {t_years:.2f} anni ({int(t_days)} giorni)")
     print(f" Popolazione viva: {len(fauna['genes'])} individui")
     print(f" Specie totali registrate: {len(sp['names'])}")
@@ -73,7 +73,10 @@ def analyze(save_path: Path):
             print("  (nessuna specie in questa nicchia al momento)")
         for idx, name, count, c in group:
             print(
-                f"  - #{idx} '{name}' ({count} membri) | Dieta: {c[Gene.DIET]:.2f}, Taglia: {c[Gene.SIZE]:.2f}, Velocità: {c[Gene.SPEED]:.2f}, Corazza: {c[Gene.ARMOUR]:.2f}, Mascella: {c[Gene.JAW]:.2f}, Acqua: {c[Gene.AQUATIC]:.2f}"
+                f"  - #{idx} '{name}' ({count} membri) | Dieta: {c[Gene.DIET]:.2f}, "
+                f"Taglia: {c[Gene.SIZE]:.2f}, Velocità: {c[Gene.SPEED]:.2f}, "
+                f"Corazza: {c[Gene.ARMOUR]:.2f}, Mascella: {c[Gene.JAW]:.2f}, "
+                f"Acqua: {c[Gene.AQUATIC]:.2f}"
             )
 
     # Statistiche di divergenza genetica
@@ -84,7 +87,7 @@ def analyze(save_path: Path):
         dist_matrix = np.abs(centroids[:, None, :] - centroids[None, :, :]).mean(axis=-1)
         max_dist = dist_matrix.max()
         mean_dist = dist_matrix.sum() / (len(centroids) * (len(centroids) - 1))
-        print(f"\n[ INDICE DI RADIAZIONE ADATTATIVA ]")
+        print("\n[ INDICE DI RADIAZIONE ADATTATIVA ]")
         print(f"  Distanza genetica media tra specie viventi: {mean_dist:.4f} (vanilla ~0.03)")
         print(f"  Divergenza massima registrata: {max_dist:.4f}")
 

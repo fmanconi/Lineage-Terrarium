@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 from fauna_site import GRAZER, HUNTER, Site
 from lineage_sim.config import Config, ConfigError, NeedsConfig, parse_config
@@ -69,7 +71,8 @@ def test_bodies_differ_in_where_they_are_cheap(needs: NeedsConfig) -> None:
 
 def test_the_cost_is_in_the_config_and_checked() -> None:
     assert not NeedsConfig().terrain_cost
-    for bad in ({"slope_scale": 0.0}, {"slope_cost": -1.0}, {"climb_limbs": 1.0}):
+    bads: list[dict[str, Any]] = [{"slope_scale": 0.0}, {"slope_cost": -1.0}, {"climb_limbs": 1.0}]
+    for bad in bads:
         with pytest.raises(ConfigError):
             NeedsConfig(**bad)
 
@@ -77,10 +80,19 @@ def test_the_cost_is_in_the_config_and_checked() -> None:
 def test_the_terrain_reports_its_slope(config: Config) -> None:
     world, _ = World.create(config, 5, 1_772_323_200_000)
     terrain = world.terrain
-    expected = np.hypot(*np.gradient(terrain.height.astype(np.float32)))
-    assert np.allclose(terrain.slope, expected)
+    assert np.allclose(terrain.slope, _slope_of(terrain.height))
     world.step(2 * DAY_S)  # the ground moved: the slope is read again from it
-    assert np.allclose(terrain.slope, np.hypot(*np.gradient(terrain.height.astype(np.float32))))
+    assert np.allclose(terrain.slope, _slope_of(terrain.height))
+
+
+def _slope_of(height: npt.NDArray[np.floating[Any]]) -> npt.NDArray[np.float32]:
+    """The slope as the terrain computes it: the gradient's length, cell by cell."""
+    # NumPy's stubs type a 2-D gradient's parts as scalars; they are arrays, one per axis.
+    dy, dx = cast(
+        "tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]",
+        tuple(np.gradient(height.astype(np.float32))),
+    )
+    return np.hypot(dy, dx).astype(np.float32)
 
 
 def _step(config: Config, **changes: float | bool) -> World:
@@ -267,8 +279,14 @@ def test_company_dilutes_the_risk(needs: NeedsConfig) -> None:
 
 def test_the_refuge_config_is_checked() -> None:
     assert not NeedsConfig().refuge
-    for bad in ({"refuge_strength": 1.5}, {"dilution_strength": -0.1}, {"dilution_cells": 0.0},
-                {"dilution_full": 0}, {"pool_bonus": -1.0}):  # fmt: skip
+    bads: list[dict[str, Any]] = [
+        {"refuge_strength": 1.5},
+        {"dilution_strength": -0.1},
+        {"dilution_cells": 0.0},
+        {"dilution_full": 0},
+        {"pool_bonus": -1.0},
+    ]
+    for bad in bads:
         with pytest.raises(ConfigError):
             NeedsConfig(**bad)
 
