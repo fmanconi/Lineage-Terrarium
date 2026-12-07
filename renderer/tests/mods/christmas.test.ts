@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChristmasMod,
+  OFF_SEASON_DAY,
   SEASON_CHECK_MS,
   isChristmasActive,
   isHolidaySeason,
@@ -40,6 +41,20 @@ describe("ChristmasMod", () => {
     registry.initAll(CTX);
     expect(isChristmasActive()).toBe(false);
     expect(registry.isModEnabled("christmas-yule")).toBe(false);
+  });
+
+  it("reads the day it is given, not the wall clock: a still page in December has no snow", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 5));
+    const registry = new ModRegistry(memoryStorage());
+    const mod = new ChristmasMod(() => OFF_SEASON_DAY);
+    registry.register(mod);
+    registry.initAll(CTX);
+    expect(mod.meta.defaultEnabled).toBe(false);
+    expect(isChristmasActive()).toBe(false);
+    vi.advanceTimersByTime(SEASON_CHECK_MS);
+    expect(isChristmasActive()).toBe(false);
+    expect(isHolidaySeason(OFF_SEASON_DAY)).toBe(false);
   });
 
   it("keeps the holidays from 1 December to 10 January", () => {

@@ -5,7 +5,7 @@
  * here cannot be missing from the manifest unnoticed.
  */
 import { BiophonyMod } from "./builtin/biophony";
-import { ChristmasMod } from "./builtin/christmas";
+import { ChristmasMod, type Today } from "./builtin/christmas";
 import { DashboardButtonsMod, type KeyBarLike } from "./builtin/dashboard-buttons";
 import { DramaticDirectorMod } from "./builtin/dramatic-director";
 import { EcoHeatmapMod } from "./builtin/eco-heatmap";
@@ -31,8 +31,11 @@ export interface BuiltinMods {
   explorerCctv: ExplorerCctvMod;
 }
 
-/** Make the built-in mods; `keyBar` is the bar the first one shows. */
-export function createBuiltinMods(keyBar: KeyBarLike): BuiltinMods {
+/**
+ * Make the built-in mods; `keyBar` is the bar the first one shows, `today` the day the
+ * calendar-bound ones read (the wall clock unless the page fixes it).
+ */
+export function createBuiltinMods(keyBar: KeyBarLike, today?: Today): BuiltinMods {
   const dashboard = new DashboardButtonsMod(keyBar);
   const biophony = new BiophonyMod();
   const xlScale = new XlScaleMod();
@@ -42,7 +45,7 @@ export function createBuiltinMods(keyBar: KeyBarLike): BuiltinMods {
     all: [
       dashboard,
       new PurposefulWandererMod(),
-      new ChristmasMod(),
+      new ChristmasMod(today),
       new PackWarfareMod(),
       new DramaticDirectorMod(),
       new FootprintsTrailsMod(),

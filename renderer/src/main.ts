@@ -130,6 +130,7 @@ const SCENE_LOCAL: ReadonlySet<CommandContext> = new Set(["scene", "local-view"]
 import type { KeyBarOptions } from "./mods/builtin/dashboard-buttons";
 import { dramaticDirector, isDramaticDirectorActive } from "./mods/builtin/dramatic-director";
 import { biophonyEngine, isBiophonyActive } from "./mods/builtin/biophony";
+import { OFF_SEASON_DAY } from "./mods/builtin/christmas";
 import { createBuiltinMods } from "./mods/builtins";
 import { loadUserMods } from "./mods/loader";
 import { ModMenu } from "./mods/menu";
@@ -454,7 +455,11 @@ async function start(): Promise<void> {
   // The mods (ADR 0024): the key bar is the first, and the mod menu (`M`) switches them.
   const modStorage = browserStorage();
   const mods = new ModRegistry(modStorage);
-  const builtin = createBuiltinMods(keyBar);
+  // The pages whose pictures must not change with the day they are opened (tests' stills,
+  // films, the benchmark) read a fixed day out of the holidays: in December the holidays
+  // would otherwise snow over every one of them.
+  const fixedDay = still || params.get("film") !== null || bench !== null;
+  const builtin = createBuiltinMods(keyBar, fixedDay ? () => OFF_SEASON_DAY : undefined);
   const { dashboard: dashboardMod, biophony: biophonyMod, xlScale } = builtin;
   const { explorerCctv: explorerCctvMod } = builtin;
   for (const mod of builtin.all) {

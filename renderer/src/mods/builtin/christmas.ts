@@ -8,7 +8,9 @@
  * Until someone has switched it by hand (nothing saved under its id in the mods' state), it
  * follows the calendar: on from 1 December to 10 January, off the rest of the year. The
  * desk runs for months without a reload, so the date is looked at again every hour, not
- * once when the page loads.
+ * once when the page loads. Where the date is read from is given to the mod: the pages that
+ * must not change with the day they are opened (`?still`, `?film`, `?bench`) give it a fixed
+ * day out of the season, so that their pictures are the same in December as in June.
  */
 import type { StorageLike } from "../../settings";
 import { MODS_STORAGE_KEY } from "../registry";
@@ -37,19 +39,30 @@ export function isChristmasActive(): boolean {
 
 const MOD_ID = "christmas-yule";
 
+/** Today, for the calendar: the wall clock unless the page fixes the day. */
+export type Today = () => Date;
+
+/** A day out of the holidays, for the pages whose pictures must not follow the date. */
+export const OFF_SEASON_DAY = new Date(2026, 5, 15);
+
 export class ChristmasMod implements Mod {
-  readonly meta: ModMetadata = {
-    id: MOD_ID,
-    name: "Winter Holidays",
-    version: "1.1.0",
-    description:
-      "Snowfall, lights on the trees, a star, and hats on the animals. Off unless switched on; with no choice saved it comes on by itself from 1 December to 10 January.",
-    // Off the rest of the year: snow and hats in August look like a mistake. Read each
-    // time it is asked for (the registry asks again), so that it follows the date.
-    get defaultEnabled(): boolean {
-      return isHolidaySeason(new Date());
-    },
-  };
+  readonly meta: ModMetadata;
+
+  constructor(private readonly today: Today = () => new Date()) {
+    const now = this.today;
+    this.meta = {
+      id: MOD_ID,
+      name: "Winter Holidays",
+      version: "1.1.0",
+      description:
+        "Snowfall, lights on the trees, a star, and hats on the animals. Off unless switched on; with no choice saved it comes on by itself from 1 December to 10 January.",
+      // Off the rest of the year: snow and hats in August look like a mistake. Read each
+      // time it is asked for (the registry asks again), so that it follows the date.
+      get defaultEnabled(): boolean {
+        return isHolidaySeason(now());
+      },
+    };
+  }
 
   private storage: StorageLike | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -94,7 +107,7 @@ export class ChristmasMod implements Mod {
    * Put the drawing where the calendar says, unless a choice was made by hand. The registry
    * answers the menu from `defaultEnabled`, which is the same question, so both agree.
    */
-  followCalendar(now: Date = new Date()): void {
+  followCalendar(now: Date = this.today()): void {
     if (this.hasChoice()) return;
     const wanted = isHolidaySeason(now);
     if (wanted !== isChristmasActive()) setChristmasActive(wanted);
