@@ -1,0 +1,26 @@
+# Temporary: regenerates the Playwright reference images on the Linux runner and
+# uploads them as an artifact. Runs once, when this file is pushed. Delete after use.
+name: update-snapshots
+on:
+  push:
+    paths: [".github/workflows/update-snapshots.yml"]
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: renderer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: renderer/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --update-snapshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: renderer/tests/e2e/**/*-snapshots/
