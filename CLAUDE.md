@@ -55,6 +55,9 @@ lineage/
 ├── docs/
 │   ├── design/               # spec: concept, creatures, plants, terrain, chronicle, presence
 │   ├── decisions/            # ADRs: NNNN-short-title.md (context, decision, consequences)
+│   ├── README.md             # the map of the documentation, and the branch rules
+│   ├── desktop.md            # the desktop edition: launcher, games, needs, the app
+│   ├── mods.md               # the built-in mods (table generated from builtin-manifest.json)
 │   ├── milestones.md         # status table mirrored from section 8 of this file; handoff notes
 │   └── m11-plan.md           # how M11 will tune the island (evidence from M5 onward)
 ├── sim/                      # Python package `lineage_sim` — the world. Pure. No I/O.

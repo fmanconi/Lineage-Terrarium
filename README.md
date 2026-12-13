@@ -12,29 +12,38 @@ machine of its own.
 Lineage: Terrarium is a fork of [**Lineage**](https://github.com/mlisi1/Lineage) by
 **Michele Lisi** (see [Credits & Upstream](#credits--upstream)).
 
+## Two editions, one island
+
+| | **Hardware edition** | **Desktop edition** |
+|---|---|---|
+| What | a screen on a desk, on a machine of its own, running for years | the island in a window on your PC |
+| Time | real: seasons and the sun follow the calendar | live, or simulated from x10 to x360 |
+| Start | [`deploy/terrarium-kiosk.sh`](deploy/README.md) | the launcher: `Lineage-Launcher.cmd` |
+| Guide | [docs/terrarium-kiosk.md](docs/terrarium-kiosk.md) | [docs/desktop.md](docs/desktop.md) |
+
+The simulation and the renderer are the same in both, and a world saved by one opens in the
+other.
+
 ## Features
 
-- 🪟 **Standalone Desktop App** — the island in its own window, with Picture-in-Picture
-  (`[P]`), fullscreen (`[F]`) and snapshots (`[C]`).
-- 🧩 **In-Game Modding Framework** — press `[M]` for the pixel-art mod menu and switch mods
-  on and off live ([ADR 0024](docs/decisions/0024-renderer-mod-framework.md)).
-- 📖 **The Naturalist's Field Guide** — press `[Tab]` for the notebook: living species
-  with portraits and genes, the phylogenetic tree, the island's chronicle and settings.
-- ⚡ **Fast-Life Mode & 400-Year Bootstrap** — the desktop app runs the biology 90× faster
-  and starts from an island already 400 years old, so evolution shows in hours, not years.
-- 🌙 **Circadian Solar Cycle & Sleep Mode** — daylight follows the real sun (or a
-  day/night cycle in fast-life), with a night dimmer and a super-dark sleep veil (`[N]`).
-- 🖥️ **Kiosk & Continuous Screensaver** — ready to run 24/7 on a dedicated Linux machine
-  with Chromium in kiosk mode and systemd units ([guide](docs/terrarium-kiosk.md)).
+- 🖥️ **Hardware edition** — a Linux machine with Chromium in kiosk mode and systemd units,
+  or the Orange Pi design with a 7" screen, a presence sensor and a god-power button.
+- 🪟 **Desktop edition and its launcher** — a window per game; New, Copy, Delete and
+  Continue; each game with its own speed, mods and, if you want, creatures with needs
+  (hunger, thirst, groups, fights). See [docs/desktop.md](docs/desktop.md).
+- 🧩 **Mods** — press `[M]` for the pixel-art mod menu: 14 built-in mods
+  ([catalogue](docs/mods.md)), and your own in `mods/`
+  ([ADR 0024](docs/decisions/0024-renderer-mod-framework.md)).
+- 📖 **The Naturalist's Field Guide** — press `[Tab]`: living species with portraits and
+  genes, the phylogenetic tree, the island's chronicle and settings.
+- 🌙 **Circadian solar cycle** — daylight follows the real sun, with a night dimmer and a
+  sleep veil (`[N]`).
 
-## Quick start: how to play
+## Quick start
 
-**Windows** — after the one-time setup below, double-click **`Lineage-Terrarium.cmd`**.
-With the window packages installed (the second step below) the island opens in its own
-window titled *Lineage: Terrarium*; closing the window asks whether to keep the island
-alive in the background (a tray icon) or to save and exit.
-
-One-time setup (needs [uv](https://docs.astral.sh/uv/) and Node 22):
+**Desktop (Windows)** — one-time setup, then double-click **`Lineage-Launcher.cmd`**
+(pick a game and Launch) or **`Lineage-Terrarium.cmd`** (straight into the island). It needs
+[uv](https://docs.astral.sh/uv/) and Node 22:
 
 ```sh
 uv sync
@@ -42,28 +51,18 @@ uv pip install pywebview pystray            # the window and the tray icon
 cd renderer && npm ci && npm run build:kiosk
 ```
 
-`uv sync` alone does **not** install `pywebview` and `pystray`: they are not declared in
-the workspace yet, so a later `uv sync` removes them again (use `uv sync --inexact`, or run
-the `uv pip install` line again). Without `pywebview` the app opens the island in a browser
-tab instead of a window, and the double-click launcher runs `pythonw.exe`, which has no
-console: closing the tab neither saves nor stops anything, and the server keeps listening
-on port 8080 until you end `pythonw.exe` in the Task Manager, which does not save. In that
-case start it from a terminal so that Ctrl+C saves the island and stops it:
+The full guide, with what to do without `pywebview`, is [docs/desktop.md](docs/desktop.md).
+
+**Hardware / Linux kiosk** — [docs/terrarium-kiosk.md](docs/terrarium-kiosk.md):
 
 ```sh
-.venv\Scripts\python.exe -m lineage_server.desktop --browser
+./deploy/terrarium-kiosk.sh
 ```
 
 **Web (development)** — the scene in the browser, with hot reload:
 
 ```sh
 npm --prefix renderer run dev
-```
-
-**Linux screensaver / kiosk** — see [docs/terrarium-kiosk.md](docs/terrarium-kiosk.md):
-
-```sh
-./deploy/terrarium-kiosk.sh
 ```
 
 | Key | What it does |
@@ -79,8 +78,8 @@ npm --prefix renderer run dev
 
 A pure, deterministic Python simulation (`sim/`, package `lineage_sim`), a real-time server
 that streams the world over a WebSocket (`server/`), and one PixiJS renderer for the desk,
-the desktop app (`renderer/`; the phone app is planned, S3, and does not exist yet). See [CLAUDE.md](CLAUDE.md) for the
-architecture and milestones, [docs/design/](docs/design/) for the spec and
+the desktop app (`renderer/`; the phone app is planned, S3, and does not exist yet). See [docs/](docs/README.md)
+for the map of the documentation, [CLAUDE.md](CLAUDE.md) for the architecture and milestones, [docs/design/](docs/design/) for the spec and
 [docs/decisions/](docs/decisions/) for the decisions. The Python packages keep their
 upstream names (`lineage_sim`, `lineage_server`, `lineage_device`), so saves and tests stay
 compatible ([ADR 0025](docs/decisions/0025-fork-lineage-terrarium.md)).
