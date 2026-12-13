@@ -51,7 +51,18 @@ uv pip install pywebview pystray            # the window and the tray icon
 cd renderer && npm ci && npm run build:kiosk
 ```
 
-The full guide, with what to do without `pywebview`, is [docs/desktop.md](docs/desktop.md).
+`uv sync` alone does **not** install `pywebview` and `pystray`: a later `uv sync` removes them
+again (use `uv sync --inexact`, or run the `uv pip install` line again). Without `pywebview`
+the app opens in a browser tab, and the double-click launcher runs `pythonw.exe`, which has
+no console: closing the tab neither saves nor stops anything, and the server keeps listening
+on port 8080 until you end `pythonw.exe` in the Task Manager, which does not save. In that
+case start it from a terminal so that Ctrl+C saves the island and stops it:
+
+```sh
+.venv\Scripts\python.exe -m lineage_server.desktop --browser
+```
+
+The full guide is [docs/desktop.md](docs/desktop.md).
 
 **Hardware / Linux kiosk** — [docs/terrarium-kiosk.md](docs/terrarium-kiosk.md):
 
