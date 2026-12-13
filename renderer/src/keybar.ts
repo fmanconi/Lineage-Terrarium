@@ -19,6 +19,8 @@ import type { Rgb } from "./atmosphere/light";
 import { SUNLIT } from "./palette";
 import { draw, measure } from "./pixelfont";
 import type { KeyBarMode } from "./settings";
+import { CORE_COMMANDS } from "./controls/commands";
+import { capOf, type CommandRegistry, type CommandSpec } from "./controls/registry";
 
 /** Seconds the bar stays out after activity in `"auto"` mode, and slide duration. */
 export const KEYBAR_IDLE_S = 10;
@@ -94,7 +96,26 @@ export interface KeyHint {
 
 export type GuideTab = "species" | "lineage" | "island";
 
-/** Context-sensitive hints for the current screen state. */
+/** The scene's commands the bar shows, in its order, by their hint's id. */
+const BAR_COMMANDS: readonly { hint: string; command: string }[] = [
+  { hint: "guide", command: "core.guide" },
+  { hint: "view", command: "core.view" },
+  { hint: "miracle", command: "core.miracle" },
+  { hint: "night", command: "core.night" },
+  { hint: "mods", command: "core.mods" },
+  { hint: "fullscreen", command: "core.fullscreen" },
+  { hint: "pip", command: "core.pip" },
+  { hint: "audio", command: "biophony-soundscape.mute" },
+];
+
+/** The sound key's description where no registry holds the sound mod (tests, demo). */
+const AUDIO_FALLBACK: Pick<CommandSpec, "keys" | "label"> = { keys: ["u"], label: "" };
+
+/**
+ * Context-sensitive hints for the current screen state. On the island the keys and words
+ * come from the registry of commands (`controls/`), the scene's own table when none is
+ * given: a key changed there changes here.
+ */
 export function hintsForState(
   guideOpen: boolean,
   tab: GuideTab,
@@ -103,44 +124,30 @@ export function hintsForState(
   fullscreen = false,
   pip = false,
   audioMuted = false,
+  commands?: CommandRegistry,
 ): KeyHint[] {
   if (!guideOpen) {
-    return [
-      { id: "guide", key: { kind: "text", text: "Tab" }, label: "Guide" },
-      { id: "view", key: { kind: "text", text: "V" }, label: "View" },
-      {
-        id: "miracle",
-        key: { kind: "text", text: "G" },
-        label: "Miracle",
-        ...(miracleDot === undefined ? {} : { dot: miracleDot }),
-      },
-      {
-        id: "night",
-        key: { kind: "text", text: "N" },
-        label: "Night",
-        dot: sleepMode ? "moon-on" : "moon-off",
-      },
-      { id: "mods", key: { kind: "text", text: "M" }, label: "Mods" },
+    const dots: Record<string, KeyHint["dot"]> = {
+      miracle: miracleDot,
+      night: sleepMode ? "moon-on" : "moon-off",
       // Fullscreen, PiP and Audio are told by their glyphs alone, so the bar stays narrow.
-      {
-        id: "fullscreen",
-        key: { kind: "text", text: "F" },
-        label: "",
-        dot: fullscreen ? "full-on" : "full-off",
-      },
-      {
-        id: "pip",
-        key: { kind: "text", text: "P" },
-        label: "",
-        dot: pip ? "pip-on" : "pip-off",
-      },
-      {
-        id: "audio",
-        key: { kind: "text", text: "U" },
-        label: "",
-        dot: audioMuted ? "audio-off" : "audio-on",
-      },
-    ];
+      fullscreen: fullscreen ? "full-on" : "full-off",
+      pip: pip ? "pip-on" : "pip-off",
+      audio: audioMuted ? "audio-off" : "audio-on",
+    };
+    return BAR_COMMANDS.map(({ hint, command }) => {
+      const spec =
+        commands?.get(command) ??
+        CORE_COMMANDS.find((c) => c.id === command) ??
+        (hint === "audio" ? AUDIO_FALLBACK : { keys: [], label: hint });
+      const dot = dots[hint];
+      return {
+        id: hint,
+        key: { kind: "text", text: capOf(spec) },
+        label: spec.label,
+        ...(dot === undefined ? {} : { dot }),
+      };
+    });
   }
   if (tab === "species") {
     return [
@@ -429,6 +436,8 @@ export class KeyBar {
       audioMuted?: boolean;
       scrollShowing: boolean;
       lamp?: Rgb;
+      /** The scene's registry of keys, whose keycaps and words the bar shows. */
+      commands?: CommandRegistry;
     },
   ): void {
     this.idleS += dtS;
@@ -443,6 +452,7 @@ export class KeyBar {
       audioMuted = false,
       scrollShowing,
       lamp = DAYLIGHT,
+      commands,
     } = options;
     const idleLimit = sleepMode ? KEYBAR_SLEEP_IDLE_S : KEYBAR_IDLE_S;
     const shouldShow =
@@ -465,7 +475,16 @@ export class KeyBar {
       return;
     }
 
-    const hints = hintsForState(guideOpen, tab, miracleDot, sleepMode, fullscreen, pip, audioMuted);
+    const hints = hintsForState(
+      guideOpen,
+      tab,
+      miracleDot,
+      sleepMode,
+      fullscreen,
+      pip,
+      audioMuted,
+      commands,
+    );
     const key = JSON.stringify([hints, lampKey(lamp)]);
     const share = (v: number, total: number): string => `${(100 * v) / total}%`;
 

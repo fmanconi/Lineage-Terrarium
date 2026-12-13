@@ -67,7 +67,7 @@
  * the weather of events, and the end of a world, during which the camera stays on the map
  * and the button does nothing.
  */
-import { Application, Container, Sprite, Texture, WebGLRenderer } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture, WebGLRenderer } from "pixi.js";
 import { Ambient } from "./atmosphere/ambient";
 import { Leaves } from "./atmosphere/leaves";
 import { Atmosphere } from "./atmosphere/atmosphere";
@@ -118,24 +118,20 @@ import { createFrameCap } from "./framecap";
 import { PipChrome } from "./pip";
 import { restoreDesktopPrefs } from "./prefs";
 import { KeyBar } from "./keybar";
-import { ChristmasMod } from "./mods/builtin/christmas";
-import { DashboardButtonsMod, type KeyBarOptions } from "./mods/builtin/dashboard-buttons";
-import {
-  DramaticDirectorMod,
-  dramaticDirector,
-  isDramaticDirectorActive,
-} from "./mods/builtin/dramatic-director";
-import { PackWarfareMod } from "./mods/builtin/pack-warfare";
-import { PurposefulWandererMod } from "./mods/builtin/wanderer";
-import { FootprintsTrailsMod } from "./mods/builtin/trails";
-import { HealthBarsMod } from "./mods/builtin/healthbars";
-import { SeasonalFlairMod } from "./mods/builtin/seasons-flair";
-import { EcoHeatmapMod } from "./mods/builtin/eco-heatmap";
-import { BiophonyMod, biophonyEngine, isBiophonyActive } from "./mods/builtin/biophony";
-import { XlScaleMod } from "./mods/builtin/xl-scale";
-import { FormicariumMod } from "./mods/builtin/formicarium";
-import { FaunaAnalystMod } from "./mods/builtin/fauna-analyst";
-import { ExplorerCctvMod } from "./mods/builtin/explorer-cctv";
+import { isDesktopPage, pointerCursor } from "./controls/pointer";
+import { bindCore } from "./controls/commands";
+import { HelpScreen } from "./controls/help";
+import type { Command, CommandContext } from "./controls/registry";
+
+/** Where a key is offered: whatever is open, the island, the island in the local view. */
+const ALWAYS: ReadonlySet<CommandContext> = new Set(["always"]);
+const SCENE_ONLY: ReadonlySet<CommandContext> = new Set(["scene"]);
+const SCENE_LOCAL: ReadonlySet<CommandContext> = new Set(["scene", "local-view"]);
+import type { KeyBarOptions } from "./mods/builtin/dashboard-buttons";
+import { dramaticDirector, isDramaticDirectorActive } from "./mods/builtin/dramatic-director";
+import { biophonyEngine, isBiophonyActive } from "./mods/builtin/biophony";
+import { OFF_SEASON_DAY } from "./mods/builtin/christmas";
+import { createBuiltinMods } from "./mods/builtins";
 import { loadUserMods } from "./mods/loader";
 import { ModMenu } from "./mods/menu";
 import { ModRegistry, memoryStorage } from "./mods/registry";
@@ -259,7 +255,11 @@ declare global {
     __swash?: (x: number, y: number) => boolean;
     __pin?: (id: number, x: number, y: number, heading: number) => boolean;
     __send?: (id: number, x: number, y: number) => boolean;
-    __feed?: (id: number, food: "none" | "plants" | "meat") => boolean;
+    __feed?: (id: number, food: "none" | "plants" | "meat" | "water") => boolean;
+    /** Draw animal `id` this hungry and thirsty, 0–1 each (needs step 6, staged). */
+    __strain?: (id: number, hunger: number, thirst: number) => boolean;
+    /** Stage a fight of the sim between animals by id at (x, y), cells (needs step 6). */
+    __fight?: (winners: number[], losers: number[], x: number, y: number) => number;
     __hunt?: (hunterId: number, preyId: number) => boolean;
     __birth?: (motherId: number, childId: number, egg?: boolean) => boolean;
     /** Draw animal `id` with a rare gene by its look too (R5: rare genes in action, staged). */
@@ -293,6 +293,8 @@ declare global {
     __painting?: () => boolean;
     /** Move the atmosphere on by this many seconds (tests; with `?still` the only way it moves). */
     __advance?: (seconds: number) => void;
+    /** Whether the help screen (`?`) is open, and how many lines it lists (tests). */
+    __help?: () => { open: boolean; lines: number };
     /** Inspect or toggle the naturalist's field guide (tests). */
     __guide?: () => { open: boolean; tab: string; species: number; totalCreatures: number };
     /** The game window, told by the desktop app that the miniature took over (true) or
@@ -352,8 +354,21 @@ async function start(): Promise<void> {
   frame.style.position = "absolute";
   frame.style.overflow = "hidden";
   document.body.appendChild(frame);
-  // No pointer on the desk (the owner, on the board: the kiosk showed it).
-  if (KIOSK && !desktop) document.documentElement.style.cursor = "none";
+  // No pointer on the desk (the owner, on the board: the kiosk showed it), but one as soon
+  // as a mouse moves, and always in the desktop app (`controls/pointer.ts`).
+  let pointerMovedAt = -Infinity;
+  const applyPointer = (overlayOpen: boolean): void => {
+    const want = pointerCursor({
+      kiosk: KIOSK,
+      desktop: desktop || isDesktopPage(params, window),
+      overlayOpen,
+      sinceMoveS: (performance.now() - pointerMovedAt) / 1000,
+    });
+    if (document.documentElement.style.cursor !== want) {
+      document.documentElement.style.cursor = want;
+    }
+  };
+  applyPointer(false);
   const canvas = app.canvas;
   canvas.style.imageRendering = "pixelated";
   canvas.style.position = "absolute";
@@ -440,25 +455,20 @@ async function start(): Promise<void> {
   // The mods (ADR 0024): the key bar is the first, and the mod menu (`M`) switches them.
   const modStorage = browserStorage();
   const mods = new ModRegistry(modStorage);
-  const dashboardMod = new DashboardButtonsMod(keyBar);
-  mods.register(dashboardMod);
-  mods.register(new PurposefulWandererMod());
-  mods.register(new ChristmasMod());
-  mods.register(new PackWarfareMod());
-  mods.register(new DramaticDirectorMod());
-  mods.register(new FootprintsTrailsMod());
-  mods.register(new HealthBarsMod());
-  mods.register(new SeasonalFlairMod());
-  mods.register(new EcoHeatmapMod());
-  const biophonyMod = new BiophonyMod();
-  mods.register(biophonyMod);
-  const xlScale = new XlScaleMod();
-  mods.register(xlScale);
-  mods.register(new FormicariumMod());
-  const faunaAnalystMod = new FaunaAnalystMod();
-  mods.register(faunaAnalystMod);
-  const explorerCctvMod = new ExplorerCctvMod();
-  mods.register(explorerCctvMod);
+  // The pages whose pictures must not change with the day they are opened (tests' stills,
+  // films, the benchmark) read a fixed day out of the holidays: in December the holidays
+  // would otherwise snow over every one of them.
+  const fixedDay = still || params.get("film") !== null || bench !== null;
+  const builtin = createBuiltinMods(keyBar, fixedDay ? () => OFF_SEASON_DAY : undefined);
+  const { dashboard: dashboardMod, biophony: biophonyMod, xlScale } = builtin;
+  const { explorerCctv: explorerCctvMod } = builtin;
+  for (const mod of builtin.all) {
+    try {
+      mods.register(mod);
+    } catch (error) {
+      console.warn(`Built-in mod "${mod.meta.id}" was not registered:`, error);
+    }
+  }
   const modMenu = new ModMenu(WIDTH, HEIGHT, mods);
   // The miniature shows the scene alone: no scroll, no name card, no key bar.
   if (pipWindow) frame.append(fieldGuide.element, modMenu.element);
@@ -470,9 +480,15 @@ async function start(): Promise<void> {
       keyBar.element,
       modMenu.element,
     );
-  mods.initAll({ frame, width: WIDTH, height: HEIGHT, storage: modStorage ?? memoryStorage() });
-  // The user's mods from the server's `mods/` folder, once it answers (mods/README.md).
-  const userModsLoaded = loadUserMods(mods);
+  mods.initAll({
+    frame,
+    width: WIDTH,
+    height: HEIGHT,
+    storage: modStorage ?? memoryStorage(),
+    pixi: { Container, Graphics, Sprite, Texture },
+  });
+  // The mods' own cleanup (listeners, audio) when the page closes.
+  window.addEventListener("pagehide", () => mods.disposeAll());
   // The showcase's lines and titles, and its frame counter with `?fps`.
   const overlay = showcasing ? new Overlay(WIDTH, HEIGHT) : null;
   if (overlay !== null) frame.append(overlay.title, overlay.line, overlay.counter);
@@ -509,22 +525,12 @@ async function start(): Promise<void> {
     if (message.type === "creatures") {
       lastCreatures = message;
       if (isDramaticDirectorActive()) {
-        for (const born of message.born) {
-          const sp = herd.speciesOf(born.id) ?? 0;
-          const pos = herd.whereOf(born.id);
-          dramaticDirector.recordBirth(
-            born.id,
-            born.parent,
-            born.slots ?? 0,
-            sp,
-            pos?.x ?? 0,
-            pos?.y ?? 0,
-          );
-        }
+        // The dead are still in the herd here (`herd.receive` below removes them): where
+        // they fell is known now. The born are not: they are recorded after it.
         if (message.died) {
           for (const dead of message.died) {
             const pos = herd.whereOf(dead.id);
-            dramaticDirector.recordDeath(dead.id, dead.cause, dead.by, pos?.x ?? 0, pos?.y ?? 0);
+            dramaticDirector.recordDeath(dead.id, dead.cause, dead.by, pos?.x, pos?.y);
           }
         }
       }
@@ -548,6 +554,20 @@ async function start(): Promise<void> {
     }
     landscape.receive(message);
     herd.receive(message);
+    if (message.type === "creatures" && isDramaticDirectorActive()) {
+      // Now the newborn are in the herd: their species and place are known.
+      for (const born of message.born) {
+        const pos = herd.whereOf(born.id);
+        dramaticDirector.recordBirth(
+          born.id,
+          born.parent,
+          born.slots ?? 0,
+          herd.speciesOf(born.id) ?? 0,
+          pos?.x ?? 0,
+          pos?.y ?? 0,
+        );
+      }
+    }
     atmosphere.receive(message);
     ambient.receive(message);
     leaves.receive(message);
@@ -593,14 +613,22 @@ async function start(): Promise<void> {
     for (const mod of mods.getMods()) {
       if (modsMounted.has(mod)) continue;
       modsMounted.add(mod);
-      const { ground, over, screen } = mod.layers ?? {};
-      if (ground !== undefined) landscape.floor.addChildAt(ground, 0);
-      if (over !== undefined) modsOver.addChild(over);
-      if (screen !== undefined) modsScreen.addChild(screen);
+      // One mod's bad layer must not keep the others off the scene.
+      try {
+        const { ground, over, screen } = mod.layers ?? {};
+        if (ground !== undefined) landscape.floor.addChildAt(ground, 0);
+        if (over !== undefined) modsOver.addChild(over);
+        if (screen !== undefined) modsScreen.addChild(screen);
+      } catch (error) {
+        console.warn(`Mod "${mod.meta.id}": its layers could not be mounted:`, error);
+        mods.setModEnabled(mod.meta.id, false);
+      }
     }
   };
   mountModLayers();
-  void userModsLoaded.then(mountModLayers);
+  // The user's mods from the server's `mods/` folder, once it answers (mods/README.md); the
+  // layers of each are mounted as soon as it is registered.
+  void loadUserMods(mods, { onRegistered: mountModLayers });
   // Optional bedroom night-dimming veil (Terrarium screensaver), beneath dip and iris.
   const nightDim = new Sprite(Texture.WHITE);
   nightDim.tint = DIP_COLOUR;
@@ -932,38 +960,50 @@ async function start(): Promise<void> {
     }
   };
 
-  window.addEventListener("keydown", (event) => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
-    userInteracted = true;
-    keyBar.wake();
-    if (event.key === "f" || event.key === "F" || event.key === "F11") {
-      event.preventDefault();
-      void toggleFullscreen();
-      return;
-    }
-    if (event.key === "p" || event.key === "P" || (pipWindow && event.key === "Escape")) {
-      event.preventDefault();
-      void togglePiP();
-      return;
-    }
-    if (event.key === "c" || event.key === "C") {
-      event.preventDefault();
-      takeSnapshot();
-      return;
-    }
-    if (event.key === "n" || event.key === "N") {
-      toggleSleep();
-      return;
-    }
+  // Every key is a command of the one registry (`controls/`, docs/design/controls.md):
+  // the scene's here, the mods' declared by each mod. The order of the steps below is the
+  // order keys were handled before the registry, so no key changed its meaning.
+  const commands = mods.commands;
+  bindCore(commands, {
+    "core.guide": () => toggleGuide(),
+    "core.view": () => press(),
+    "core.miracle": () => void invokeMiracle(true),
+    "core.night": () => toggleSleep(),
+    "core.mods": () => toggleMods(),
     // `Esc` closes whatever is open; with nothing open it opens the mod menu. The desktop
-    // app's fullscreen keeps `Esc` as its way out.
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (modMenu.isOpen()) modMenu.close();
+    // app's fullscreen keeps `Esc` as its way out; in the miniature it goes back.
+    "core.escape": () => {
+      if (pipWindow) void togglePiP();
+      else if (modMenu.isOpen()) modMenu.close();
       else if (fieldGuide.open) fieldGuide.close();
       else if (isFullscreen && window.pywebview?.api?.toggle_fullscreen !== undefined) {
         void toggleFullscreen();
       } else toggleMods();
+    },
+    "core.fullscreen": () => void toggleFullscreen(),
+    "core.pip": () => void togglePiP(),
+    "core.snapshot": () => takeSnapshot(),
+    "core.help": () => help.toggle(),
+  });
+  const help = new HelpScreen(WIDTH, HEIGHT, commands, (source) =>
+    source === "core" ? "the scene" : (mods.getMod(source)?.meta.name ?? source),
+  );
+  frame.append(help.element);
+  const core = (command: Command): boolean => command.source === "core";
+  window.__help = () => ({ open: help.isOpen(), lines: help.lines().length });
+
+  window.addEventListener("keydown", (event) => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    userInteracted = true;
+    keyBar.wake();
+    // The help screen is modal: it takes every key until it closes.
+    if (help.handleKey(event)) {
+      event.preventDefault();
+      return;
+    }
+    // Keys that work whatever is open: full screen, miniature, photo, night, Esc, help.
+    if (commands.dispatch(event, ALWAYS, core)) {
+      event.preventDefault();
       return;
     }
     // The mod menu is modal: `M` opens it from anywhere, even with every mod off.
@@ -971,32 +1011,24 @@ async function start(): Promise<void> {
       if (modMenu.handleKey(event)) event.preventDefault();
       return;
     }
-    if (event.key === "m" || event.key === "M") {
-      toggleMods();
-      return;
-    }
     if (fieldGuide.open) {
       if (event.key === "Tab") event.preventDefault();
       fieldGuide.handleKey(event.key, herd.speciesGuide(), settings, guideCallbacks);
       return;
     }
-    if (mods.dispatchKey(event)) return;
-    if (event.key === "Tab") {
+    const where = shot.view === "local" ? SCENE_LOCAL : SCENE_ONLY;
+    if (commands.dispatch(event, where, (command) => command.id === "core.mods")) return;
+    // The mods' keys come before the scene's Tab, G and V, as they always did.
+    if (mods.dispatchKey(event, where)) {
       event.preventDefault();
-      toggleGuide();
       return;
     }
-    if (event.key === "g" || event.key === "G") {
-      void invokeMiracle(true);
-      return;
-    }
-    if (event.key === "v" || event.key === "V" || event.key === " " || event.key === "Enter") {
-      press();
-    }
+    if (commands.dispatch(event, where, core)) event.preventDefault();
   });
 
   let lastPtr = { x: -1, y: -1 };
   window.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") pointerMovedAt = performance.now();
     if (Math.hypot(event.clientX - lastPtr.x, event.clientY - lastPtr.y) < 3) return;
     lastPtr = { x: event.clientX, y: event.clientY };
     if (!automatedRun) {
@@ -1011,6 +1043,11 @@ async function start(): Promise<void> {
     const rect = frame.getBoundingClientRect();
     const artX = ((event.clientX - rect.left) / Math.max(1, rect.width)) * WIDTH;
     const artY = ((event.clientY - rect.top) / Math.max(1, rect.height)) * HEIGHT;
+    // A click anywhere closes the help screen.
+    if (help.isOpen()) {
+      help.close();
+      return;
+    }
     if (modMenu.handlePointer(artX, artY)) return;
     const barHit = dashboardMod.hitAt(artX, artY);
     if (barHit !== null) {
@@ -1062,6 +1099,8 @@ async function start(): Promise<void> {
   window.__pin = (id, x, y, heading) => herd.pin(id, x, y, heading);
   window.__send = (id, x, y) => herd.send(id, x, y);
   window.__feed = (id, food) => herd.feed(id, food);
+  window.__strain = (id, hunger, thirst) => herd.strain(id, hunger, thirst);
+  window.__fight = (winners, losers, x, y) => herd.fight(winners, losers, { x, y }, true);
   window.__hunt = (hunterId, preyId) => herd.hunt(hunterId, preyId);
   window.__birth = (motherId, childId, egg) => herd.birth(motherId, childId, egg);
   window.__grant = (id, look) => herd.grant(id, look);
@@ -1237,7 +1276,8 @@ async function start(): Promise<void> {
       scene.ready = director.looksAhead ? landscape.openTo >= IRIS_FROM : landscape.settled;
       scene.place = scroll.phase === "roll-up" || atmosphere.ending ? null : entry;
       shot = director.update(dtS, scene);
-      if (explorerCctvMod.isFreeRoam()) {
+      // The map shows the whole world: a hand-held camera is for the views that scroll.
+      if (shot.view !== "map" && explorerCctvMod.isFreeRoam()) {
         const target = explorerCctvMod.getTargetPosition();
         if (target) {
           shot = { ...shot, centre: target };
@@ -1418,12 +1458,7 @@ async function start(): Promise<void> {
             ]
           : rawLamp;
 
-    if (KIOSK && !desktop) {
-      const wantCursor = fieldGuide.open || modMenu.isOpen() ? "default" : "none";
-      if (document.documentElement.style.cursor !== wantCursor) {
-        document.documentElement.style.cursor = wantCursor;
-      }
-    }
+    applyPointer(fieldGuide.open || modMenu.isOpen() || help.isOpen());
 
     PROBE.enter("overlays");
     captions.update(dtS, lamp);
@@ -1459,7 +1494,11 @@ async function start(): Promise<void> {
       const chosen = shot.view === "local" && shot.subject !== null ? shot.subject : null;
       const look = chosen === null ? null : herd.portraitOf(chosen);
       const portrait = look === null ? null : (portraits.of(look) ?? portraits.latestOf(look.id));
-      const following = shot.view === "local" && dark < CARD_DIM && !away ? shot.subject : null;
+      // Nor while the camera is held by hand (CCTV): it is not on the animal.
+      const following =
+        shot.view === "local" && dark < CARD_DIM && !away && !explorerCctvMod.isFreeRoam()
+          ? shot.subject
+          : null;
       const facts =
         following === null || (look !== null && portrait === null) ? null : herd.cardOf(following);
       card.update(dtS, facts === null ? null : { ...facts, portrait }, lamp);
@@ -1487,6 +1526,7 @@ async function start(): Promise<void> {
       audioMuted: biophonyEngine.getSettings().muted || !isBiophonyActive(),
       scrollShowing,
       lamp,
+      commands,
     };
     // The frame's state for the mods: key bar options and environmental telemetry
     const atmoState = atmosphere.state;
@@ -1516,10 +1556,13 @@ async function start(): Promise<void> {
       light: atmoState.light,
       camX: shot.centre.x,
       camY: shot.centre.y,
+      worldWidth: size.width,
+      worldHeight: size.height,
       focusedId: shot.subject,
     };
     mods.dispatchUpdate(dtS, modOptions);
     modMenu.update(dtS, lamp);
+    help.update(lamp);
 
     if (showcase !== null && overlay !== null) {
       const { act } = showcase.now;

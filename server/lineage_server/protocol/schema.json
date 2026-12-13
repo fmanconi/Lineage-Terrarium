@@ -234,6 +234,23 @@
         "algae": {
           "description": "Algae on the shallow sea (M11): biomass 0 to [flora] algae_capacity per cell. Absent before M11.",
           "$ref": "#/$defs/Grid"
+        },
+        "lakes": {
+          "description": "Fresh water standing on the land (needs, ADR 0026): the depth of each lake cell's water over its ground, 0–0.1 height units (u8, scale 2550), less what a drought has taken; 0 off a lake. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "$ref": "#/$defs/Grid"
+        },
+        "springs": {
+          "description": "The springs (needs, ADR 0026): the cell [x, y] of each. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
         }
       }
     },
@@ -256,10 +273,17 @@
           "$ref": "#/$defs/Protocol"
         },
         "genes": {
-          "description": "Creature gene names, in genome order.",
+          "description": "Creature gene names, in genome order: the 14 body genes, and with the needs on (ADR 0026, step 4) the four needs genes after them.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "needs_config": {
+          "description": "Only in a world with the needs on (ADR 0026, step 4): the [needs] config keys the phenotype function reads for the needs genes (lineage_sim.fauna.phenotype.NEEDS_CONFIG_KEYS). Absent with the needs off, when genomes have the 14 body genes only.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
           }
         },
         "phenotype_config": {
@@ -393,7 +417,7 @@
           }
         },
         "died": {
-          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire) or blast (a meteor, a cone or crater rising under it). Absent when none died, and from streams recorded before R5's deaths.",
+          "description": "The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it), thirst (its water ran out) or fought (it lost a fight and was left with no energy; thirst and fought only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.",
           "type": "array",
           "items": {
             "type": "object",
@@ -415,7 +439,9 @@
                   "killed",
                   "drowned",
                   "burnt",
-                  "blast"
+                  "blast",
+                  "thirst",
+                  "fought"
                 ]
               },
               "by": {
@@ -424,6 +450,47 @@
                 "minimum": 0
               }
             }
+          }
+        },
+        "groups": {
+          "description": "The group of each of `ids`, in the same order (needs step 5, ADR 0026): found by the sim once a day among creatures of one species within a few cells of one another, with an id that persists; newborns are in their mother's; 0 for none. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "water": {
+          "description": "How much water each of `ids` holds, in the same order: its water over its capacity, in sixteenths (0 nearly dead of thirst, 15 full), as `energy` (needs step 6, ADR 0026). Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15
+          }
+        },
+        "drinking": {
+          "description": "The creatures among `ids` that drank in the sim's last tick: at fresh water and not already full (needs step 6). Only in worlds with [needs] enabled.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "fleeing": {
+          "description": "The creatures among `ids` fleeing a fight they lost (needs step 5: for [needs] flee_hours after it). Only in worlds with [needs] enabled.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "resting": {
+          "description": "The creatures among `ids` that rested, satiated, in the sim's last tick (needs step 3): drawn standing more and strolling less (needs step 6). Only in worlds with [needs] enabled.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "landed": {
@@ -723,7 +790,7 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "description": "fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10).",
+                "description": "fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10), fight (two species fought over water or food: needs step 5, only in worlds with [needs] enabled).",
                 "enum": [
                   "fire_started",
                   "fire_ended",
@@ -733,18 +800,43 @@
                   "god_power",
                   "creatures_arrived",
                   "world_ended",
-                  "world_began"
+                  "world_began",
+                  "fight"
                 ]
+              },
+              "winners": {
+                "description": "The creatures of the side that won (fight): ids, the leader first. Every fight has a winner.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "losers": {
+                "description": "The creatures of the side that lost and flee (fight): ids, the leader first.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "fallen": {
+                "description": "The losers the fight left dead (fight); they also come as deaths of cause fought.",
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               },
               "t_ms": {
                 "$ref": "#/$defs/SimTime"
               },
               "x": {
-                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).",
+                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).",
                 "type": "number"
               },
               "y": {
-                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).",
+                "description": "The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).",
                 "type": "number"
               },
               "radius_cells": {

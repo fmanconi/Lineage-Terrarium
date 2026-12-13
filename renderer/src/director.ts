@@ -101,6 +101,8 @@ export interface Subject {
   energy?: number;
   /** In a fight now: a face-off between packs, backing away from one, or a hunt. */
   fighting?: boolean;
+  /** Not yet of age (the stream's `young`); set only when true. */
+  young?: boolean;
 }
 
 /** What the director reads of the scene each frame. */
@@ -314,9 +316,9 @@ export class Director {
       } else {
         this.spring.options = FOLLOWING;
         this.motion = "follow";
-        const next = this.takeUpcoming(scene, null) ?? this.choose(scene, null);
+        const next = this.pickNext(scene, null);
         this.subject = next?.id ?? null;
-        this.follow = this.followTime();
+        this.follow = this.followTime(next);
         this.spring.snap(next ?? { x: scene.width / 2, y: scene.height / 2 });
       }
     });
@@ -442,7 +444,8 @@ export class Director {
       this.upcomingAt = { x: known.x, y: known.y };
       return;
     }
-    const next = this.choose(scene, current);
+    // Only looked at: an event the Event Camera has in view is spent when the camera goes.
+    const next = this.choose(scene, current, false);
     this.upcomingId = next?.id ?? null;
     this.upcomingAt = next === null ? null : { x: next.x, y: next.y };
   }
@@ -467,10 +470,39 @@ export class Director {
     return this.upcomingPlace;
   }
 
-  private choose(scene: Scene, current: number | null): Subject | null {
+  /**
+   * The animal the camera goes to now. With the Event Camera on, an event waiting comes
+   * first; else the one chosen ahead (`lookAhead`), if there is one; else a new choice.
+   * What is chosen is committed to the Event Camera (its event spent, its badge lit).
+   */
+  private pickNext(scene: Scene, current: number | null): Subject | null {
+    const dramatic = isDramaticDirectorActive();
+    if (dramatic) {
+      const event = dramaticDirector.peekEvent(scene, current, this.random);
+      if (event !== null) {
+        dramaticDirector.commit(event);
+        return event.subject;
+      }
+    }
+    const ahead = this.takeUpcoming(scene, current);
+    if (ahead !== null) {
+      if (dramatic) dramaticDirector.commit({ subject: ahead, event: null });
+      return ahead;
+    }
+    return this.choose(scene, current);
+  }
+
+  /**
+   * Choose an animal; with the Event Camera on, by its radar (`commit`: spend its event and
+   * light its badge, as the camera goes to it; false to only look).
+   */
+  private choose(scene: Scene, current: number | null, commit = true): Subject | null {
     if (isDramaticDirectorActive()) {
-      const dramatic = dramaticDirector.chooseNext(scene, current, this.random);
-      if (dramatic !== null) return dramatic;
+      const dramatic = dramaticDirector.peekNext(scene, current, this.random);
+      if (dramatic !== null) {
+        if (commit) dramaticDirector.commit(dramatic);
+        return dramatic.subject;
+      }
     }
     const others = scene.subjects.filter((subject) => subject.id !== current);
     const pool = others.length > 0 ? others : scene.subjects;
@@ -505,11 +537,9 @@ export class Director {
 
     if (subject === null || (this.follow <= 0 && this.dip === null)) {
       // Its time is up, or it died: on to the next.
-      // Fresh dramatic events take precedence over stale pre-calculated upcoming subjects
-      const next =
-        (isDramaticDirectorActive() ? this.choose(scene, this.subject) : null) ??
-        this.takeUpcoming(scene, this.subject) ??
-        this.choose(scene, this.subject);
+      // A dramatic event waiting takes precedence over the animal chosen ahead, which is
+      // used (its ground is painted) when there is none.
+      const next = this.pickNext(scene, this.subject);
       this.follow = this.followTime(next);
       if (next === null) {
         this.subject = null;

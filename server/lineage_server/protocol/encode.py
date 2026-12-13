@@ -12,12 +12,14 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
+from lineage_sim import water
 from lineage_sim.events import (
     ChronicleEntry,
     CraterFormed,
     CreaturesArrived,
     CreaturesBorn,
     CreaturesDied,
+    CreaturesFought,
     EarthquakeStruck,
     FireEnded,
     FireStarted,
@@ -29,6 +31,7 @@ from lineage_sim.events import (
 )
 from lineage_sim.fauna import phenotype
 from lineage_sim.fauna.genome import Gene as CreatureGene
+from lineage_sim.fauna.genome import NeedsGene
 from lineage_sim.flora import RARE_GENES, Cover
 from lineage_sim.flora import Gene as PlantGene
 from lineage_sim.weather import Rain
@@ -40,6 +43,9 @@ Message = dict[str, Any]
 # Whole numbers per unit of a grid's values.
 HEIGHT_STEPS = 65535
 SHARE_STEPS = 255
+# A lake's depth (needs) goes in u8 steps of 1/2550 of a height unit, up to 0.1: deeper
+# than the sea's second band, so a lake is drawn in the sea's shallow colours.
+LAKE_DEPTH_STEPS = 2550
 
 
 def grid(values: np.ndarray, encoding: str = "u8", scale: float = 1) -> dict[str, Any]:
@@ -74,7 +80,7 @@ def land_message(world: World) -> Message:
     def gene(which: PlantGene) -> dict[str, Any]:
         return grid(np.where(growing, genome[which], 0.0), scale=SHARE_STEPS)
 
-    return {
+    message: Message = {
         "type": "land",
         "protocol": PROTOCOL,
         "t_ms": world.t_ms,
@@ -96,6 +102,15 @@ def land_message(world: World) -> Message:
         "plant_rare": grid(np.where(growing, flora.rare, 0)),
         "rare_genes": [rare.name for rare in RARE_GENES if rare.name is not None],
     }
+    if getattr(world.fauna, "needs", None) is not None:
+        # Fresh water (ADR 0026), only with the needs on: each lake cell's depth as the
+        # creatures drink it, the drought's loss taken off; and the springs' cells.
+        lakes = terrain.lakes
+        filled = water.fill_depressions(terrain.height, terrain.sea_level)
+        depth = np.where(lakes, filled - terrain.height - terrain.dry_depth, 0.0)
+        message["lakes"] = grid(np.clip(depth, 0.0, 0.1), scale=LAKE_DEPTH_STEPS)
+        message["springs"] = [[int(column), int(row)] for row, column in terrain.springs]
+    return message
 
 
 def fauna_message(world: World) -> Message:
@@ -106,7 +121,7 @@ def fauna_message(world: World) -> Message:
     keys: Iterable[str] = getattr(phenotype, "CONFIG_KEYS", ())
     rare = importlib.import_module("lineage_sim.rare")
     render_config = getattr(rare, "render_config", None)
-    return {
+    message: Message = {
         "type": "fauna",
         "protocol": PROTOCOL,
         "genes": [gene.name for gene in CreatureGene],
@@ -114,6 +129,13 @@ def fauna_message(world: World) -> Message:
         # What drawing rare genes needs (M7, R2), once the sim names it.
         "rare_config": {} if render_config is None else dict(render_config(config)),
     }
+    needs = getattr(world.fauna, "needs", None)  # read only where the fauna has it
+    if needs is not None:
+        # The needs on (ADR 0026, step 4): genomes carry the four needs genes, and the
+        # phenotype reads their [needs] keys. With the needs off the message is as before.
+        message["genes"] += [gene.name for gene in NeedsGene]
+        message["needs_config"] = phenotype.needs_phenotype_config(needs)
+    return message
 
 
 # How finely a young creature's growth is sent: sixteenths of the way to coming of age.
@@ -215,6 +237,26 @@ def creatures_message(
         message["energy"] = (
             np.clip(np.floor(share * ENERGY_STEPS), 0, ENERGY_STEPS - 1).astype(int).tolist()
         )
+    # Groups (needs step 5): the sim's own, one per id, only in a world with the needs on.
+    if getattr(fauna, "needs", None) is not None:
+        groups = getattr(fauna, "groups", None)
+        if groups is not None:
+            message["groups"] = [int(group) for group in np.asarray(groups)]
+        # Thirst (step 6, drawn): water over capacity in sixteenths, as `energy`; who drank
+        # in the last tick; who flees a lost fight; who rests, satiated (it strolls little).
+        water_now = getattr(fauna, "water", None)
+        water_capacity = getattr(fauna, "water_capacity", None)
+        if water_now is not None and water_capacity is not None:
+            share = np.asarray(water_now, dtype=np.float64) / np.maximum(
+                np.asarray(water_capacity, dtype=np.float64), 1e-9
+            )
+            message["water"] = (
+                np.clip(np.floor(share * ENERGY_STEPS), 0, ENERGY_STEPS - 1).astype(int).tolist()
+            )
+        for key in ("drinking", "fleeing", "resting"):
+            flags = getattr(fauna, key, None)
+            if flags is not None:
+                message[key] = [ident for row, ident in enumerate(ids) if bool(flags[row])]
     if died:
         message["died"] = died
     if landed:
@@ -382,6 +424,16 @@ def _event(output: OutputEvent) -> dict[str, Any] | None:
         }
     if isinstance(output, WorldBegan):
         return {"kind": "world_began", **at, "world": int(output.world), "seed": int(output.seed)}
+    if isinstance(output, CreaturesFought):
+        return {
+            "kind": "fight",
+            **at,
+            "x": round(float(output.x), 3),
+            "y": round(float(output.y), 3),
+            "winners": [int(ident) for ident in output.winners],
+            "losers": [int(ident) for ident in output.losers],
+            "fallen": [int(ident) for ident in output.fallen],
+        }
     return None
 
 

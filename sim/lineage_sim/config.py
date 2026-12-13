@@ -714,6 +714,166 @@ class WeatherConfig:
 
 
 @dataclass(frozen=True)
+class NeedsConfig:
+    """``[needs]`` (ADR 0026, ``docs/design/needs.md``); units and intent of every key are
+    documented in default.toml. An optional section: absent means off."""
+
+    enabled: bool = False
+    lake_min_depth: float = 0.02
+    lake_min_cells: int = 6
+    spring_spacing_cells: int = 16
+    spring_low: float = 0.15
+    spring_high: float = 0.8
+    # Thirst (phase 3): the water reserve, its drain and its sources.
+    water_per_mass: float = 1.0
+    water_rate: float = 0.02
+    water_move_cost: float = 0.003
+    meat_water: float = 0.02
+    plant_water: float = 0.007
+    drink_rate: float = 2.0
+    drink_cells: float = 1.5
+    thirst_share: float = 0.5
+    instinct_water: float = 4.0
+    water_sense_cells: float = 24.0
+    search_share: float = 1.0
+    landing_water_cells: float = 6.0
+    # Satiated rest.
+    rest_energy_share: float = 0.55
+    rest_water_share: float = 0.5
+    rest_still_below: float = 0.5
+    # The needs' genes (step 4): each acts as d = 2 × (gene - 0.5), in [-1, 1].
+    founder_gene_spread: float = 0.05
+    economy_saving: float = 0.5
+    economy_slowdown: float = 0.15
+    economy_breed_delay: float = 0.3
+    reserve_gain: float = 0.4
+    reserve_slowdown: float = 0.1
+    reserve_burn: float = 0.15
+    cost_range: float = 0.03
+    cost_gregarious: float = 0.03
+    # Drought (step 5): shallow lakes dry when the rain fails.
+    lake_dry_after_days: float = 7.0
+    lake_dry_rate: float = 0.002
+    lake_dry_max: float = 0.03
+    lake_refill_per_rain_hour: float = 240.0
+    # Memory of places and travel (step 5, §6).
+    memory_slots_min: int = 1
+    memory_slots_max: int = 5
+    memory_cells: float = 60.0
+    range_reach: float = 0.5
+    memory_merge_cells: float = 6.0
+    # Groups (step 5, §7).
+    group_link_cells: float = 4.0
+    group_min_members: int = 2
+    cohesion: float = 0.3
+    group_space_cells: float = 2.0
+    vigilance_cells: float = 6.0
+    pack_bonus: float = 0.25
+    pack_reach_cells: float = 3.0
+    pack_most: int = 3
+    drinkers_per_source: float = 3.0
+    # Fights (step 5, §7).
+    fight_cells: float = 1.5
+    contest_cells: float = 3.0
+    side_cells: float = 4.0
+    fight_cost: float = 0.03
+    fight_wound: float = 0.2
+    flee_hours: float = 2.0
+    fight_cooldown_days: float = 1.0
+    fight_importance: int = 2
+    fight_notable_importance: int = 3
+    fight_notable_members: int = 6
+    fight_gap_days: float = 7.0
+    # Hardship told by the chronicle (step 6).
+    hardship_min_deaths: int = 3
+    hardship_importance: int = 2
+    hardship_notable_importance: int = 3
+    hardship_notable_share: float = 0.2
+    hardship_gap_days: float = 7.0
+    # The cost of the ground (phase 9, needs.md): its own switch inside [needs].
+    terrain_cost: bool = False
+    slope_scale: float = 0.05
+    slope_cost: float = 1.5
+    forest_cost: float = 1.0
+    climb_size: float = 0.8
+    climb_armour: float = 0.6
+    climb_limbs: float = 0.8
+    climb_aquatic: float = 0.5
+    bulk_floor: float = 0.3
+    bulk_size: float = 1.4
+    instinct_terrain: float = 2.0
+    terrain_sense_gain: float = 3.0
+    # Risk by ground and company (docs/design/niches-literature.md): its own switch.
+    refuge: bool = False
+    refuge_strength: float = 0.5
+    dilution_strength: float = 0.4
+    dilution_cells: float = 3.0
+    dilution_full: int = 4
+    pool_bonus: float = 0.3
+
+    def __post_init__(self) -> None:
+        def check(ok: bool, message: str) -> None:
+            if not ok:
+                raise ConfigError(f"[needs] {message}")
+
+        for name in ("water_per_mass", "water_rate", "drink_rate"):
+            check(getattr(self, name) > 0, f"{name} must be positive")
+        for name in ("water_move_cost", "meat_water", "plant_water", "drink_cells",
+                     "instinct_water", "rest_still_below", "search_share", "water_sense_cells",
+                     "landing_water_cells"):  # fmt: skip
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
+        for name in ("thirst_share", "rest_energy_share", "rest_water_share"):
+            check(0 < getattr(self, name) <= 1, f"{name} must be in (0, 1]")
+        # A gene at either end must leave a drain, a speed and a reserve above zero.
+        for name in ("economy_saving", "economy_slowdown", "reserve_gain", "reserve_slowdown",
+                     "economy_breed_delay", "reserve_burn"):  # fmt: skip
+            check(0 <= getattr(self, name) < 1, f"{name} must be in [0, 1)")
+        for name in ("founder_gene_spread", "cost_range", "cost_gregarious"):
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
+        for name in ("lake_dry_after_days", "lake_dry_rate", "lake_dry_max",
+                     "lake_refill_per_rain_hour", "memory_cells", "memory_merge_cells",
+                     "group_link_cells", "cohesion", "group_space_cells", "vigilance_cells",
+                     "pack_bonus", "pack_reach_cells", "drinkers_per_source", "fight_cells",
+                     "contest_cells", "side_cells", "fight_cost", "fight_wound", "flee_hours",
+                     "fight_cooldown_days", "fight_gap_days"):  # fmt: skip
+            check(getattr(self, name) >= 0, f"{name} must not be negative")
+        check(0 <= self.range_reach < 1, "range_reach must be in [0, 1)")
+        check(
+            1 <= self.memory_slots_min <= self.memory_slots_max,
+            "need 1 <= memory_slots_min <= memory_slots_max",
+        )
+        check(self.group_min_members >= 2, "group_min_members must be at least 2")
+        check(self.pack_most >= 0, "pack_most must not be negative")
+        check(self.drinkers_per_source > 0, "drinkers_per_source must be positive")
+        check(self.fight_cooldown_days > 0, "fight_cooldown_days must be positive")
+        for name in ("fight_importance", "fight_notable_importance", "hardship_importance",
+                     "hardship_notable_importance"):  # fmt: skip
+            check(1 <= getattr(self, name) <= 5, f"{name} must be in 1..5")
+        check(self.hardship_min_deaths >= 1, "hardship_min_deaths must be at least 1")
+        check(0 < self.hardship_notable_share <= 1, "hardship_notable_share must be in (0, 1]")
+        check(self.hardship_gap_days >= 0, "hardship_gap_days must not be negative")
+        check(self.fight_notable_members >= 2, "fight_notable_members must be at least 2")
+        check(self.lake_min_depth > 0, "lake_min_depth must be positive")
+        check(self.lake_min_cells >= 1, "lake_min_cells must be at least 1")
+        check(self.spring_spacing_cells >= 1, "spring_spacing_cells must be at least 1")
+        check(
+            0 <= self.spring_low < self.spring_high <= 1, "need 0 <= spring_low < spring_high <= 1"
+        )
+        check(self.slope_scale > 0, "slope_scale must be positive")
+        for key in ("slope_cost", "forest_cost", "climb_size", "climb_armour", "climb_aquatic",
+                    "bulk_floor", "bulk_size"):  # fmt: skip
+            check(getattr(self, key) >= 0, f"{key} must not be negative")
+        check(0 <= self.climb_limbs < 1, "climb_limbs must be in [0, 1)")
+        check(self.instinct_terrain >= 0, "instinct_terrain must not be negative")
+        check(self.terrain_sense_gain > 0, "terrain_sense_gain must be positive")
+        check(0 <= self.refuge_strength <= 1, "refuge_strength must be in [0, 1]")
+        check(0 <= self.dilution_strength <= 1, "dilution_strength must be in [0, 1]")
+        check(self.dilution_cells > 0, "dilution_cells must be positive")
+        check(self.dilution_full >= 1, "dilution_full must be at least 1")
+        check(self.pool_bonus >= 0, "pool_bonus must not be negative")
+
+
+@dataclass(frozen=True)
 class ChronicleConfig:
     """``[chronicle]``; units and intent of every key are documented in default.toml."""
 
@@ -809,6 +969,7 @@ class Config:
     apocalypse: ApocalypseConfig
     # Subsystem name -> tick period in sim seconds.
     schedule: Mapping[str, float]
+    needs: NeedsConfig = NeedsConfig()
 
     def period_ms(self, subsystem: str) -> int:
         try:
@@ -919,6 +1080,7 @@ def parse_config(text: str) -> Config:
         "weather",
         "chronicle",
         "apocalypse",
+        "needs",
     }
     if unknown:
         raise ConfigError(f"unknown sections: {sorted(unknown)}")
@@ -937,4 +1099,5 @@ def parse_config(text: str) -> Config:
         _numeric_section(raw, "chronicle", ChronicleConfig),
         _numeric_section(raw, "apocalypse", ApocalypseConfig),
         _schedule(raw),
+        _numeric_section(raw, "needs", NeedsConfig) if "needs" in raw else NeedsConfig(),
     )

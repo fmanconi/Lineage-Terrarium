@@ -1,18 +1,31 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GENE_COUNT, GENE_NAMES, Gene, geneOf } from "../../src/creatures/genome";
 import {
+  GENE_COUNT,
+  GENE_NAMES,
+  Gene,
+  NEEDS_GENE_COUNT,
+  NEEDS_GENE_NAMES,
+  geneOf,
+} from "../../src/creatures/genome";
+import {
+  NEEDS_PHENOTYPE_CONFIG_KEYS,
   PHENOTYPE_CONFIG_KEYS,
+  parseNeedsPhenotypeConfig,
   parsePhenotypeConfig,
   phenotype,
   type Phenotype,
 } from "../../src/creatures/phenotype";
 
-/** The sim's reference: the specimens, their phenotypes and the config they come from. */
+type Specimens = { name: string; genome: number[]; phenotype: Record<string, number> }[];
+
+/** The sim's reference: the specimens, their phenotypes and the config they come from;
+ * `needs` the same with the needs on (18 genes, their `[needs]` keys). */
 interface Reference {
   genes: string[];
   config: unknown;
-  specimens: { name: string; genome: number[]; phenotype: Record<string, number> }[];
+  specimens: Specimens;
+  needs: { genes: string[]; config: Record<string, unknown>; specimens: Specimens };
 }
 const reference = JSON.parse(
   readFileSync("../sim/tests/fixtures/phenotypes.json", "utf8"),
@@ -48,7 +61,7 @@ describe("the phenotype, against the sim's", () => {
       const fields = Object.keys(specimen.phenotype).map(camel).sort();
       expect(Object.keys(body).sort(), specimen.name).toEqual(fields);
       for (const [name, expected] of Object.entries(specimen.phenotype)) {
-        const value = body[camel(name) as keyof Phenotype];
+        const value = body[camel(name) as keyof Phenotype] ?? Number.NaN;
         // The sim works in 32-bit floats: the last places differ, nothing else.
         const tolerance = Math.max(Math.abs(expected) * 1e-5, 1e-6);
         expect(Math.abs(value - expected), `${specimen.name} ${name}`).toBeLessThanOrEqual(
@@ -76,6 +89,43 @@ describe("the phenotype, against the sim's", () => {
     const most = phenotype(config, genome(0, 1)).brood;
     expect(phenotype(config, genome(0, 0)).brood).toBe(1);
     expect(most).toBe(config.brood_max);
+  });
+
+  it("gives every value of the needs' specimens, with the needs on (step 4)", () => {
+    const block = reference.needs;
+    expect(block.genes).toEqual([...NEEDS_GENE_NAMES]);
+    expect(NEEDS_GENE_COUNT).toBe(18);
+    expect(Object.keys(block.config)).toEqual([...NEEDS_PHENOTYPE_CONFIG_KEYS]);
+    const needs = parseNeedsPhenotypeConfig(block.config);
+    expect(block.specimens.length).toBeGreaterThanOrEqual(10);
+    for (const specimen of block.specimens) {
+      expect(specimen.genome).toHaveLength(NEEDS_GENE_COUNT);
+      const body = phenotype(config, specimen.genome, needs);
+      const fields = Object.keys(specimen.phenotype).map(camel).sort();
+      expect(Object.keys(body).sort(), specimen.name).toEqual(fields);
+      for (const [name, expected] of Object.entries(specimen.phenotype)) {
+        const value = body[camel(name) as keyof Phenotype] ?? Number.NaN;
+        const tolerance = Math.max(Math.abs(expected) * 1e-5, 1e-6);
+        expect(Math.abs(value - expected), `${specimen.name} ${name}`).toBeLessThanOrEqual(
+          tolerance,
+        );
+      }
+    }
+  });
+
+  it("ignores the needs' genes without the needs, and reads a short genome as neutral", () => {
+    const needs = parseNeedsPhenotypeConfig(reference.needs.config);
+    const grazer = reference.specimens.find((s) => s.name === "grazer")?.genome ?? [];
+    const off = phenotype(config, grazer);
+    const wide = phenotype(config, [...grazer, 1, 0, 1, 0]);
+    expect(wide).toEqual(off);
+    const neutral = phenotype(config, grazer, needs);
+    expect(neutral.landSpeed).toBe(off.landSpeed);
+    expect(neutral.basalBurn).toBe(off.basalBurn);
+    expect(neutral.waterDrain).toBe(1);
+    expect(() => parseNeedsPhenotypeConfig({ ...reference.needs.config, cost_range: "x" })).toThrow(
+      /cost_range/,
+    );
   });
 
   it("makes the learning genes free when creatures do not learn", () => {

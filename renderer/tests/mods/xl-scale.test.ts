@@ -46,6 +46,17 @@ describe("Close Zoom and Body Sizes", () => {
     expect(isXlScaleActive()).toBe(false);
   });
 
+  it("its help names the whole range the key cycles through", () => {
+    const mod = new XlScaleMod();
+    let level: 1 | 2 | 3 | 4 = 1;
+    let top = 1;
+    for (let k = 0; k < 6; k++) {
+      level = cycleZoom(level);
+      top = Math.max(top, level);
+    }
+    expect(mod.commands[0]?.help).toContain(`1x to ${top}x`);
+  });
+
   it("cycles the zoom 1x → 2x → 3x → 4x → 1x", () => {
     expect(cycleZoom(1)).toBe(2);
     expect(cycleZoom(2)).toBe(3);

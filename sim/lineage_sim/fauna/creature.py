@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from lineage_sim.config import FaunaConfig
+from lineage_sim.config import FaunaConfig, NeedsConfig
 from lineage_sim.fauna.brain import SENSE_COUNT, Sense, Senses
 from lineage_sim.fauna.genome import Gene, Genes
 from lineage_sim.fauna.phenotype import Phenotype
@@ -280,6 +280,74 @@ def upkeep(
     return ((resting + drowning) * np.float32(hours) + body.move_cost * travelled).astype(
         np.float32
     )
+
+
+def terrain_hardness(needs: NeedsConfig, genes: Genes) -> tuple[Values, Values]:
+    """How hard a full slope (``climb``) and a full forest (``bulk``) are for each body, as
+    the two factors of `terrain_effort`."""
+    size = genes[:, Gene.SIZE]
+    climb = (
+        (0.4 + needs.climb_size * size + needs.climb_armour * genes[:, Gene.ARMOUR])
+        * (1.0 + needs.climb_aquatic * genes[:, Gene.AQUATIC])
+        * (1.0 - needs.climb_limbs * genes[:, Gene.LIMBS])
+    )
+    bulk = needs.bulk_floor + needs.bulk_size * size
+    return climb.astype(np.float32), bulk.astype(np.float32)
+
+
+def terrain_senses(
+    slope: NDArray[np.float32],
+    density: NDArray[np.float32],
+    positions: Positions,
+    gain: float,
+) -> tuple[Values, Values, Values, Values]:
+    """The way the slope and the forest density rise from each creature, as (slope x, slope
+    y, forest x, forest y): the field's difference a few cells either side, times ``gain``
+    and squashed into (-1, 1), as the land gradient is."""
+    g = np.float32(gain)
+    slope_x, slope_y = _gradient(slope, positions)
+    forest_x, forest_y = _gradient(density, positions)
+    return (
+        np.tanh(g * slope_x).astype(np.float32),
+        np.tanh(g * slope_y).astype(np.float32),
+        np.tanh(g * forest_x).astype(np.float32),
+        np.tanh(g * forest_y).astype(np.float32),
+    )
+
+
+def terrain_effort(needs: NeedsConfig, genes: Genes, slope: Values, density: Values) -> Values:
+    """How much harder than on flat bare ground a step is for each creature (>= 1, phase 9):
+    ``slope`` and forest ``density`` are the underfoot cells' values in [0, 1]. The body is
+    what decides, with no gene of its own: size, armour and swimming make a slope hard, legs
+    make it easier; a big body is hindered by a forest and a small one slips through."""
+    climb, bulk = terrain_hardness(needs, genes)
+    effort = 1.0 + needs.slope_cost * slope * climb + needs.forest_cost * density * bulk
+    return effort.astype(np.float32)
+
+
+def refuge_factor(
+    needs: NeedsConfig,
+    hunter_genes: Genes,
+    prey_genes: Genes,
+    slope: Values,
+    density: Values,
+) -> Values:
+    """How much a prey's ground shields it from a hunter (<= 1, 1 = not at all): the kill chance
+    is multiplied by ``1 - refuge_strength × advantage``, the advantage being how much dearer
+    the ground at the prey's cell (its ``slope`` and forest ``density``) is for the hunter's
+    body than for the prey's. Flat bare ground, or ground that is no easier for the prey, shields
+    nothing."""
+    effort_hunter = terrain_effort(needs, hunter_genes, slope, density)
+    effort_prey = terrain_effort(needs, prey_genes, slope, density)
+    advantage = np.clip((effort_hunter - effort_prey) / effort_hunter, 0.0, 1.0)
+    return (1.0 - needs.refuge_strength * advantage).astype(np.float32)
+
+
+def dilution_factor(needs: NeedsConfig, kin: Values) -> Values:
+    """The prey's share of the risk with ``kin`` of its own kind about it (<= 1): the kill chance
+    is multiplied by ``1 - dilution_strength × min(1, kin / dilution_full)``."""
+    share = np.minimum(kin.astype(np.float32) / np.float32(needs.dilution_full), 1.0)
+    return (1.0 - needs.dilution_strength * share).astype(np.float32)
 
 
 def reach(cfg: FaunaConfig, mass: Values) -> Values:

@@ -22,7 +22,7 @@ from enum import IntFlag
 import numpy as np
 from numpy.typing import NDArray
 
-from lineage_sim.config import FaunaConfig
+from lineage_sim.config import FaunaConfig, NeedsConfig
 from lineage_sim.fauna.genome import Gene, Genes, Slots
 from lineage_sim.fauna.phenotype import Phenotype, phenotype
 from lineage_sim.flora import Rare as PlantRare
@@ -56,14 +56,21 @@ def carries(slots: Slots, gene: CreatureRare) -> Flags:
 # --- Body -------------------------------------------------------------------------------
 
 
-def adjust(cfg: FaunaConfig, genes: Genes, slots: Slots, body: Phenotype) -> Phenotype:
-    """The body values of ``body`` (``phenotype(cfg, genes)``) after the carriers' rare
-    genes. Creatures without rare genes keep their values exactly."""
+def adjust(
+    cfg: FaunaConfig,
+    genes: Genes,
+    slots: Slots,
+    body: Phenotype,
+    needs: NeedsConfig | None = None,
+) -> Phenotype:
+    """The body values of ``body`` (``phenotype(cfg, genes, needs)``) after the carriers'
+    rare genes. Creatures without rare genes keep their values exactly."""
     if not slots.any():
         return body
     f32 = np.float32
     mass = body.mass.copy()
     capacity, attack, defence = body.capacity.copy(), body.attack.copy(), body.defence.copy()
+    water_capacity = body.water_capacity.copy()
     basal, move_cost, graze = body.basal_burn.copy(), body.move_cost.copy(), body.graze_rate.copy()
     land, swim = body.land_speed.copy(), body.swim_speed.copy()
     lifespan, maturity, brood = body.lifespan_h.copy(), body.maturity_h.copy(), body.brood.copy()
@@ -75,6 +82,7 @@ def adjust(cfg: FaunaConfig, genes: Genes, slots: Slots, body: Phenotype) -> Phe
         metabolic = k ** f32(cfg.metabolic_exponent)
         mass[giant] *= k
         capacity[giant] *= k
+        water_capacity[giant] *= k
         attack[giant] *= k
         defence[giant] *= k
         basal[giant] *= metabolic
@@ -101,10 +109,10 @@ def adjust(cfg: FaunaConfig, genes: Genes, slots: Slots, body: Phenotype) -> Phe
         scale = mass[amphibious] / body.mass[amphibious]  # a giant amphibian is giant too
         speed_scale = scale ** f32(cfg.speed_mass_exponent)
         land[amphibious] = np.maximum(
-            land[amphibious], phenotype(cfg, walker).land_speed * speed_scale
+            land[amphibious], phenotype(cfg, walker, needs).land_speed * speed_scale
         )
         swim[amphibious] = np.maximum(
-            swim[amphibious], phenotype(cfg, swimmer).swim_speed * speed_scale
+            swim[amphibious], phenotype(cfg, swimmer, needs).swim_speed * speed_scale
         )
 
     photosynthesis = carries(slots, CreatureRare.PHOTOSYNTHESIS)
@@ -121,6 +129,7 @@ def adjust(cfg: FaunaConfig, genes: Genes, slots: Slots, body: Phenotype) -> Phe
         body,
         mass=mass.astype(np.float32),
         capacity=capacity.astype(np.float32),
+        water_capacity=water_capacity.astype(np.float32),
         attack=attack.astype(np.float32),
         defence=defence.astype(np.float32),
         basal_burn=basal.astype(np.float32),
@@ -159,9 +168,11 @@ def render_config(cfg: FaunaConfig) -> dict[str, float]:
     return {key: float(getattr(cfg, key)) for key in RENDER_KEYS}
 
 
-def body_of(cfg: FaunaConfig, genes: Genes, slots: Slots) -> Phenotype:
-    """Phenotype of genes and rare genes together."""
-    return adjust(cfg, genes, slots, phenotype(cfg, genes))
+def body_of(
+    cfg: FaunaConfig, genes: Genes, slots: Slots, needs: NeedsConfig | None = None
+) -> Phenotype:
+    """Phenotype of genes and rare genes together (and the needs' genes, with ``needs``)."""
+    return adjust(cfg, genes, slots, phenotype(cfg, genes, needs), needs)
 
 
 # --- Behaviour in the tick --------------------------------------------------------------

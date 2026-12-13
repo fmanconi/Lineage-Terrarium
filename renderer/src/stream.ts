@@ -8,6 +8,7 @@
 import type { YearTime } from "./plants/turning";
 import type { ClockMessage, Grid, LandMessage, Message } from "./protocol";
 import type { Land } from "./terrain/land";
+import { letInFreshWater } from "./terrain/lakes";
 import { DORMANT_BELOW, DORMANT_CLASSES, LAND_PALETTE } from "./terrain/palette";
 
 /** Decode base64 into bytes (browsers and Node both provide `atob`). */
@@ -55,14 +56,34 @@ export function yearOf(clock: ClockMessage): YearTime {
 /** The land of a `land` message, in the report maps' palette, in the season of `clock`. */
 export function landOf(message: LandMessage, clock: ClockMessage | null): Land {
   const cells = message.width * message.height;
-  const cover = gridNumbers(message.cover, cells);
+  const numbers = gridNumbers(message.cover, cells);
+  let heights = gridValues(message.heights, cells);
+  let cover = numbers instanceof Uint8Array ? numbers : Uint8Array.from(numbers);
+  let freshWater: Uint8Array | undefined;
+  if (message.lakes !== undefined || message.springs !== undefined) {
+    // The needs on (ADR 0026): lakes and springs let in as water the painters draw.
+    const water = letInFreshWater(
+      message.width,
+      message.height,
+      heights,
+      message.sea_level,
+      cover,
+      message.cover_classes.indexOf("WATER"),
+      message.lakes === undefined ? null : gridValues(message.lakes, cells),
+      message.springs ?? [],
+    );
+    heights = water.heights;
+    cover = water.cover;
+    freshWater = water.wet;
+  }
   return {
     ...LAND_PALETTE,
     width: message.width,
     height: message.height,
-    heights: gridValues(message.heights, cells),
+    heights,
     seaLevel: message.sea_level,
-    cover: cover instanceof Uint8Array ? cover : Uint8Array.from(cover),
+    cover,
+    ...(freshWater === undefined ? {} : { freshWater }),
     biomass: asBytes(message.biomass, cells),
     coverClasses: message.cover_classes,
     dormantBelow: Math.round(DORMANT_BELOW * 255),

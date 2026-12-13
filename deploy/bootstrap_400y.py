@@ -18,7 +18,7 @@ from pathlib import Path
 from lineage_server.main import DEFAULT_CONFIG, _years_ahead_offset_ms
 from lineage_server.store import Store
 from lineage_sim import clock
-from lineage_sim.config import Config, parse_config
+from lineage_sim.config import Config, NeedsConfig, parse_config
 from lineage_sim.state import io
 from lineage_sim.world import World
 
@@ -30,7 +30,15 @@ def build_future_world(
     years_ahead: int = 400,
     seed: int = 242607,
     force: bool = False,
+    needs: NeedsConfig | None = None,
+    evo_days: int = 570,
 ) -> Path:
+    """Build the island and save it in ``data_dir`` (or return the save already there).
+
+    ``needs`` replaces the ``[needs]`` section the island evolves under (None: default.toml's,
+    off), so its creatures land with the needs' instincts and evolve with them. ``evo_days``
+    is how many sim-days the creatures evolve before ``now + years_ahead``.
+    """
     store = Store(data_dir)
     store.clean()
     offset_ms = _years_ahead_offset_ms(years_ahead)
@@ -48,10 +56,13 @@ def build_future_world(
         base_cfg,
         presence=dataclasses.replace(base_cfg.presence, solar_cycle=True),
     )
+    if needs is not None:
+        live_cfg = dataclasses.replace(live_cfg, needs=needs)
 
-    # Stage 1: ~398.4 years of deep geological tectonics & botanical succession up to spring
-    # ~570 days before target_ms, so founding creatures land immediately in lush spring growth.
-    evo_days = 570
+    # Stage 1: ~398.4 years of deep geological tectonics & botanical succession up to
+    # ``evo_days`` (570 by default) before target_ms, so founding creatures land immediately
+    # in lush spring growth (with 120 days the island starts in July, too dry for founders,
+    # and none land: docs/design/needs.md §18).
     evo_start_ms = target_ms - evo_days * clock.MS_PER_DAY
     evo_start_ms -= evo_start_ms % clock.MS_PER_DAY
 
@@ -88,11 +99,15 @@ def build_future_world(
     evo_sched["fire"] = 7200.0
     evo_cfg = dataclasses.replace(live_cfg, schedule=evo_sched)
 
+    # If no attempt passes, the best one is kept (most creatures among those with two species
+    # or more), not the last: a needs island fell to 15 creatures on its fourth (phase 10).
+    best: World | None = None
+    best_score = (-1, -1)
     for attempt in range(4):
         t1 = time.perf_counter()
         trial_state = dataclasses.replace(continent_state, seed=seed + attempt)
         evo_world = World.restore(evo_cfg, trial_state)
-        fine_handoff_ms = target_ms - 7 * clock.MS_PER_DAY
+        fine_handoff_ms = target_ms - min(7, evo_days) * clock.MS_PER_DAY
         chunk_ms = 30 * clock.MS_PER_DAY
         while evo_world.unix_ms < fine_handoff_ms:
             evo_world.advance_to_unix(min(fine_handoff_ms, evo_world.unix_ms + chunk_ms))
@@ -117,9 +132,15 @@ def build_future_world(
             saved_path = store.save(io.dumps(final_world.snapshot()), final_world.unix_ms)
             log.info("Saved 400-year future island to %s", saved_path)
             return saved_path
+        score = (int(alive_sp >= 2), final_world.fauna.count)
+        if score > best_score:
+            best, best_score = final_world, score
 
-    saved_path = store.save(io.dumps(final_world.snapshot()), final_world.unix_ms)
-    log.info("Saved future island to %s", saved_path)
+    assert best is not None
+    # An earlier attempt has fallen behind the clock while the later ones ran.
+    best.advance_to_unix(max(best.unix_ms, (time.time_ns() // 1_000_000) + offset_ms))
+    saved_path = store.save(io.dumps(best.snapshot()), best.unix_ms)
+    log.info("Saved future island (best of the attempts) to %s", saved_path)
     return saved_path
 
 

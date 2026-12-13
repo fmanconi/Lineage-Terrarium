@@ -88,6 +88,11 @@ export interface LandMessage {
   rare_genes: string[];
   scorch?: Grid1;
   algae?: Grid2;
+  lakes?: Grid3;
+  /**
+   * The springs (needs, ADR 0026): the cell [x, y] of each. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  springs?: [number, number][];
 }
 /**
  * A grid of the world's cells, row by row from the top-left cell, as little-endian whole numbers in base64. A cell's value is its number divided by `scale`.
@@ -132,15 +137,35 @@ export interface Grid2 {
   data: string;
 }
 /**
+ * A grid of the world's cells, row by row from the top-left cell, as little-endian whole numbers in base64. A cell's value is its number divided by `scale`.
+ */
+export interface Grid3 {
+  /**
+   * u8: one byte per cell; u16le: two bytes per cell, little-endian.
+   */
+  encoding: "u8" | "u16le";
+  /**
+   * What a cell's whole number is divided by: 1 for classes and bit masks, 255 or 65535 for shares.
+   */
+  scale: number;
+  data: string;
+}
+/**
  * What every creature's body is derived from (R2). Sent on connect and when it changes. The renderer derives bodies itself (renderer/src/creatures/phenotype.ts); derived values are never sent.
  */
 export interface FaunaMessage {
   type: "fauna";
   protocol: Protocol;
   /**
-   * Creature gene names, in genome order.
+   * Creature gene names, in genome order: the 14 body genes, and with the needs on (ADR 0026, step 4) the four needs genes after them.
    */
   genes: string[];
+  /**
+   * Only in a world with the needs on (ADR 0026, step 4): the [needs] config keys the phenotype function reads for the needs genes (lineage_sim.fauna.phenotype.NEEDS_CONFIG_KEYS). Absent with the needs off, when genomes have the 14 body genes only.
+   */
+  needs_config?: {
+    [k: string]: number;
+  };
   /**
    * The [fauna] config keys the phenotype function reads (lineage_sim.fauna.phenotype.CONFIG_KEYS): numbers, and `learning` a boolean.
    */
@@ -201,16 +226,36 @@ export interface CreaturesMessage {
    */
   energy?: number[];
   /**
-   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire) or blast (a meteor, a cone or crater rising under it). Absent when none died, and from streams recorded before R5's deaths.
+   * The creatures sent before that died since the last creatures message, and of what (R5): starved, old_age, killed (by a hunter), drowned, burnt (in a fire), blast (a meteor, a cone or crater rising under it), thirst (its water ran out) or fought (it lost a fight and was left with no energy; thirst and fought only in worlds with [needs] enabled, ADR 0026). Absent when none died, and from streams recorded before R5's deaths.
    */
   died?: {
     id: number;
-    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast";
+    cause: "starved" | "old_age" | "killed" | "drowned" | "burnt" | "blast" | "thirst" | "fought";
     /**
      * The hunter that killed it (R5: drawn running to it and striking), when the cause is killed. Absent for other causes, a blast, and from streams recorded before.
      */
     by?: number;
   }[];
+  /**
+   * The group of each of `ids`, in the same order (needs step 5, ADR 0026): found by the sim once a day among creatures of one species within a few cells of one another, with an id that persists; newborns are in their mother's; 0 for none. Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  groups?: number[];
+  /**
+   * How much water each of `ids` holds, in the same order: its water over its capacity, in sixteenths (0 nearly dead of thirst, 15 full), as `energy` (needs step 6, ADR 0026). Only in worlds with [needs] enabled; absent otherwise and from streams recorded before.
+   */
+  water?: number[];
+  /**
+   * The creatures among `ids` that drank in the sim's last tick: at fresh water and not already full (needs step 6). Only in worlds with [needs] enabled.
+   */
+  drinking?: number[];
+  /**
+   * The creatures among `ids` fleeing a fight they lost (needs step 5: for [needs] flee_hours after it). Only in worlds with [needs] enabled.
+   */
+  fleeing?: number[];
+  /**
+   * The creatures among `ids` that rested, satiated, in the sim's last tick (needs step 3): drawn standing more and strolling less (needs step 6). Only in worlds with [needs] enabled.
+   */
+  resting?: number[];
   /**
    * The creatures among `ids` that landed from the sea since the last creatures message (R5): founders, strangers, the ark's. Absent when none did, and from streams recorded before R5's arrivals.
    */
@@ -341,7 +386,7 @@ export interface EventsMessage {
   protocol: Protocol;
   events: {
     /**
-     * fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10).
+     * fire_started (lightning in a thunderstorm) and fire_ended, volcano, earthquake and crater (the terrain's events), god_power (a power fired), creatures_arrived (newcomers landed: the ark, or strangers), world_ended and world_began (M10), fight (two species fought over water or food: needs step 5, only in worlds with [needs] enabled).
      */
     kind:
       | "fire_started"
@@ -352,14 +397,27 @@ export interface EventsMessage {
       | "god_power"
       | "creatures_arrived"
       | "world_ended"
-      | "world_began";
+      | "world_began"
+      | "fight";
+    /**
+     * The creatures of the side that won (fight): ids, the leader first. Every fight has a winner.
+     */
+    winners?: number[];
+    /**
+     * The creatures of the side that lost and flee (fight): ids, the leader first.
+     */
+    losers?: number[];
+    /**
+     * The losers the fight left dead (fight); they also come as deaths of cause fought.
+     */
+    fallen?: number[];
     t_ms: SimTime;
     /**
-     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).
+     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).
      */
     x?: number;
     /**
-     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived).
+     * The cell where it happened (fire_started, volcano, earthquake, crater, god_power, creatures_arrived, fight).
      */
     y?: number;
     /**

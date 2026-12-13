@@ -1430,6 +1430,86 @@ counter in the top-right corner (`?fps`) and reports every frame's interval, by 
 `tools/showcase.py` (`?post=`), which runs it on the board and sums it up on Ctrl+C
 (`deploy/README.md`). Filmed on the PC (`?showcase&film`) it is the README's trailer.
 
+## The needs drawn (needs step 6, ADR 0026)
+
+With `[needs] enabled` the stream carries what the sim knows of water, thirst, groups and
+fights, and the scene draws that instead of making it up. Without the needs the stream and
+the scene are as before.
+
+**Fresh water** (`terrain/lakes.ts`). The `land` message carries `lakes` (each lake cell's
+depth of water, the drought's loss taken off) and `springs` (their cells). The painters know
+one water, the sea, so `landOf` lets the fresh water in as sea: a lake cell is lowered to
+as far below the sea as its water is deep and covered in `WATER`, a spring is a pool of one
+cell 0.012 deep (the shallowest band), and the ground round them is let down with them by
+the water's height over the sea, in full next to it and a third less each cell out over
+three cells, never under the waterline (0.005 above it, so walkers stand on the shore to
+drink). So a lake is drawn by the same painter, CPU or GPU, as the sea in the map, the
+middle and the local view: the sea's colours by depth, a sand shore, foam and the swash,
+glints, the walkers keeping to its shore and swimmers able to swim in it; a lake sits in a
+hollow rather than below a cliff, and its rim is sand and grass even among rock. A lake
+changes as the sea does: with each day's `land` (the sim shrinks it in a drought and fills
+it again after rain), and its shore breathes with the same tide. Only the drawing changes:
+the creatures' positions are the sim's.
+
+**Hunger and thirst** (`creatures/needs.ts`). The creatures message carries each one's
+`water` in sixteenths (as `energy`), who `drinking` in the sim's last tick (at water and not
+full) and who is `fleeing` a lost fight. The owner asked that a need be seen; an icon over
+the head would not sit with the cosy look, so it is in the body (the choice made here):
+below 5 sixteenths of energy an animal is drawn thin (its body up to 30% narrower, the eyes
+and shadow as they are) and goes slower; below 5 sixteenths of water it pants (its chest
+breathes up to 2.5 times as fast), holds itself low and hangs its head (the storm's hunch,
+`weather.ts`, up to 0.8 of it) and goes slower; slower by the larger need, up to 40%.
+Drinking is drawn as eating is (`eating.ts`, food "water"): the drinker walks to the shore
+of the drawn water nearest to where the sim has it (`shoreSpot`, within 3 cells), turns to
+it and laps with its head low, a pale drop now and then. A death by thirst goes pale and
+slow as the starved (`remains.ts`). The chronicle tells a species dying of thirst or hunger
+(kind `hardship`: "The Maleno are dying of thirst: 4 of them in a day.", a cracked-drop
+icon on the scroll; a fight has crossed horns), and the field guide's species page says how
+many show thirst and hunger now and how many this page has seen die of each. The name card
+of the animal followed does not change with its needs (a new card slides out and in; its
+body shows them), and the director moves on from an animal that dies (R3).
+
+**Groups** (`creatures/pack.ts`, the Packs and Rivals mod). When the creatures message
+carries `groups`, the mod stops making packs up: the packs are the sim's groups (found once
+a day among one species' members within 4 cells, with ids that persist), and an animal in
+none goes alone. A group goes as one: paused, its members turn to the group's heading at up
+to a quarter turn a pass (a made-up pack, an eighth); a stroll leans 2.5 times toward it
+(1 for a made-up pack); each keeps a formation round the group's own middle, no further out
+than 1.2 body lengths × √members, walking back in from beyond it; crowding still steps a
+member apart. A nest is drawn only where a group of four or more has settled: its middle
+within 2 cells for 20 seconds (a group on the move has none); kept in the layer by group
+id. No face-off is made up between species, nor the alpha duel: the sim's fights come as
+events. Everything stays within each animal's leash of where the sim has it, so a group the
+sim has spread over its 4-cell links is drawn spread. Without `groups` (the needs off, older
+recordings) the mod is as before, the draw that ends included.
+
+**Fights** (`creatures/fight.ts`). A `fight` event (winners, losers, fallen, the place) is
+drawn in the view shown whether the mod is on or not, so that an onlooker reads who fights
+whom: the two sides line up face to face across the place, each in a rank across the line
+between them (four to a rank, one cell apart, a second rank a cell behind), their heads
+1.1 cells apart, the winners on the side they came from; they stare a second, then trade
+blows, each thrusting its head at the other side out of step with its neighbours, a spark
+(the face-off's, `sparks.ts`) where each blow lands, the losers striking half as often. The
+sim settles a fight in one tick, so how long it is drawn is the renderer's: 2.5 seconds and
+half a second a fighter, at most 7. Then the losers back off 2.5 cells from the winners
+before going where the sim has them; while the sim has them fleeing (`fleeing`, for
+`[needs] flee_hours`) they hurry (1.5 times their pace) and limp (the pace dropping by up to
+55% at each step). The fallen stand through the stare and two blows, then fall as the
+killed do (`fought`) and leave remains. No sound: none of the other effects has one.
+`?film` stills can stage one with `window.__fight(winners, losers, x, y)`.
+
+**Going round** (`creatures/motion.ts`, `tests/creatures/straightness.test.ts`). Between the
+sim's places an animal walks to the new one and strolls about it within its leash. Measured
+on simulated paths: an animal the sim walks in a straight line is drawn walking straight
+(net over path ≥ 0.8 at the recordings' 1800×, under half a lap of heading); but one the sim
+keeps in one place strolled 8–9 times a minute, 63–76 cells in ten minutes inside a leash
+of one cell, standing 77–81% of the time: no circling as such (the heading's laps wander
+either way), a pacing about that never stops, which is what read as going round once the
+sim had its satiated rest. So the stream says who rests (`resting`, the sim's step 3 flag)
+and a resting animal strolls after a pause with a chance of 0.15 instead of 0.6, its pauses
+2.5 times as long: about a stroll a minute, standing over 95% of the time, a quarter of the
+path or less. The draws are the same, so without the needs nothing changes.
+
 ## What the spike stands in for
 
 (R5: the real scene no longer imports from `src/spike/`. The creature layer is

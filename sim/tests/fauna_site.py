@@ -9,10 +9,10 @@ from typing import Any
 
 import numpy as np
 from lineage_sim import clock
-from lineage_sim.config import Config, FaunaConfig
+from lineage_sim.config import Config, FaunaConfig, NeedsConfig
 from lineage_sim.events import OutputEvent
 from lineage_sim.fauna import brain
-from lineage_sim.fauna.genome import Gene
+from lineage_sim.fauna.genome import Gene, NeedsGene, fit_width
 from lineage_sim.fauna.population import Fauna
 from lineage_sim.flora import Flora, Wildfire
 from lineage_sim.rare import body_of
@@ -38,7 +38,7 @@ def genes_of(*rows: tuple[float, ...]) -> Array:
     return np.array(rows, dtype=np.float32)
 
 
-def with_gene(genome: tuple[float, ...], gene: Gene, value: float) -> tuple[float, ...]:
+def with_gene(genome: tuple[float, ...], gene: Gene | NeedsGene, value: float) -> tuple[float, ...]:
     changed = list(genome)
     changed[gene] = value
     return tuple(changed)
@@ -56,6 +56,8 @@ class Site:
         fauna: FaunaConfig | None = None,
         fire: bool = False,
         seed: int = 1,
+        needs: NeedsConfig | None = None,
+        pond: tuple[slice, slice] | None = None,
     ) -> None:
         self.config = config
         # No strangers unless a test asks for them.
@@ -63,7 +65,10 @@ class Site:
         height = np.full((ROWS, COLUMNS), SEA + 0.10, dtype=np.float32)
         if water_from is not None:
             height[:, water_from:] = SEA - 0.2
-        self.terrain = Terrain(replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS))
+        if pond is not None:
+            height[pond] = SEA + 0.05  # a bowl in the land: a lake with the needs on
+        self.needs = needs
+        self.terrain = Terrain(replace(config.terrain, grid_height=ROWS, grid_width=COLUMNS), needs)
         self.terrain.set_state(
             {
                 "height": height,
@@ -82,7 +87,7 @@ class Site:
         self.flora.set_state(state)
         # A fire on the site when a test asks for one (R4: it burns the creatures in it).
         self.fire = Wildfire(config.flora, self.flora, self.terrain) if fire else None
-        self.fauna = Fauna(self.cfg, self.terrain, self.flora, self.fire)
+        self.fauna = Fauna(self.cfg, self.terrain, self.flora, self.fire, needs)
         self.rng = Generator(PCG64(seed))
         self.t_ms = 0
 
@@ -95,16 +100,20 @@ class Site:
         age_days: float = 20.0,
         idle_days: float = 0.0,
         slots: int = 0,
+        water_share: float = 1.0,
     ) -> NDArray[np.int64]:
         """Put creatures with ``genome`` (and rare genes ``slots``) at ``positions``;
-        returns their ids."""
+        returns their ids. A genome short of the needs' genes gets them at their neutral
+        value in a world with the needs on."""
         count = len(positions)
-        genes = np.repeat(genes_of(genome), count, axis=0)
+        width = self.fauna.gene_count
+        genome_row = fit_width(genes_of(genome), width)
+        genes = np.repeat(genome_row, count, axis=0)
         rare = np.full(count, slots, dtype=np.uint16)
         state = self.fauna.get_state()
-        body = body_of(self.cfg, genes, rare)
+        body = body_of(self.cfg, genes, rare, self.fauna.needs)
         ids = np.arange(state["next_id"], state["next_id"] + count, dtype=np.int64)
-        weights = brain.founder_weights(Generator(PCG64(7)), self.cfg, genes)
+        weights = brain.founder_weights(Generator(PCG64(7)), self.cfg, genes, self.needs)
         extra: dict[str, Any] = {
             "positions": np.array(positions, dtype=np.float32),
             "energy": energy_share * body.capacity,
@@ -130,9 +139,18 @@ class Site:
             "gut_rare": np.zeros(count, dtype=np.uint8),
             "gut_h": np.full(count, -1.0, dtype=np.float32),
         }
+        if "water" in state:  # the needs are on
+            extra["water"] = (water_share * body.water_capacity).astype(np.float32)
+            # Step 5: nothing remembered, no census yet, nobody fleeing.
+            slots = state["memory"].shape[1]
+            extra["memory"] = np.full((count, slots, 2), np.nan, dtype=np.float32)
+            extra["memory_age"] = np.zeros((count, slots), dtype=np.float32)
+            extra["species"] = np.zeros(count, dtype=np.int64)
+            extra["group"] = np.zeros(count, dtype=np.int64)
+            extra["flee_h"] = np.zeros(count, dtype=np.float32)
         for key, value in extra.items():
             state[key] = np.concatenate([state[key], value])
-        state["ancestors"] = np.concatenate([state["ancestors"], genes_of(genome)])
+        state["ancestors"] = np.concatenate([state["ancestors"], genome_row])
         state["next_id"] = int(ids[-1]) + 1
         self.fauna.set_state(state)
         return ids

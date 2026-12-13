@@ -21,19 +21,24 @@ Names are syllables read off the genome. A root species takes three syllables fr
 pairs of genes; a daughter keeps the first two syllables of its parent's name and adds
 one for the gene it diverged on most, so a lineage shares its stem. Names are unique
 within a world.
+
+Groups (needs step 5, only with ``[needs] enabled``): after each census the creatures of
+one species are clustered by distance (`find_groups`, as species are by genome) into groups
+whose ids persist, and the census hands species and groups to a population that lives in
+groups (`Herd`). Only the next free group id is saved here; the fauna keeps who is in which.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
 
 from lineage_sim.clock import MS_PER_DAY, MS_PER_SECOND
-from lineage_sim.config import SpeciesConfig
+from lineage_sim.config import NeedsConfig, SpeciesConfig
 from lineage_sim.events import InputEvent, OutputEvent, SpeciesBorn, SpeciesExtinct
 from lineage_sim.fauna import genome as gn
 from lineage_sim.fauna.genome import GENE_COUNT, Gene
@@ -74,6 +79,69 @@ class Population(Protocol):
 
     @property
     def origin(self) -> NDArray[np.int32]: ...
+
+
+@runtime_checkable
+class Herd(Population, Protocol):
+    """A population that lives in groups (needs step 5): where each is, the group it was in
+    (0: none), and the hook the census hands species and groups back through."""
+
+    @property
+    def positions(self) -> NDArray[np.float32]: ...
+
+    @property
+    def groups(self) -> Ids: ...
+
+    def set_census(self, species: Ids, groups: Ids) -> None: ...
+
+
+def find_groups(
+    positions: NDArray[np.float32],
+    species: Ids,
+    previous: Ids,
+    link_cells: float,
+    min_members: int,
+    next_id: int,
+) -> tuple[Ids, int]:
+    """Groups of creatures (needs §7), found as species are: creatures of one species linked,
+    directly or through others, by steps of at most ``link_cells`` cells, at least
+    ``min_members`` of them. Returns each creature's group (0: none) and the next free id.
+
+    A group keeps the id most of its members had (``previous``; ties to the smaller id),
+    unless a larger group claimed it first; largest groups first, equal sizes by their first
+    member. Every other group takes a new id."""
+    n = int(positions.shape[0])
+    groups = np.zeros(n, dtype=np.int64)
+    clusters: list[NDArray[np.intp]] = []
+    for kind in np.unique(species[species > 0]).tolist():
+        members = np.flatnonzero(species == kind)
+        if members.size < min_members:
+            continue
+        offsets = positions[members][None, :, :] - positions[members][:, None, :]
+        linked = np.hypot(offsets[..., 0], offsets[..., 1]) <= np.float32(link_cells)
+        label = components(linked)
+        for root in np.unique(label).tolist():
+            cluster = members[label == root]
+            if cluster.size >= min_members:
+                clusters.append(cluster)
+    clusters.sort(key=lambda c: (-int(c.size), int(c[0])))
+    claimed: set[int] = set()
+    for cluster in clusters:
+        before = previous[cluster]
+        before = before[before > 0]
+        ident = 0
+        if before.size:
+            values, counts = np.unique(before, return_counts=True)
+            # The most common previous id; np.unique sorts, so argmax takes the smaller on ties.
+            best = int(values[int(np.argmax(counts))])
+            if best not in claimed:
+                ident = best
+        if ident == 0:
+            ident = next_id
+            next_id += 1
+        claimed.add(ident)
+        groups[cluster] = ident
+    return groups, next_id
 
 
 @dataclass(frozen=True)
@@ -158,6 +226,8 @@ def daughter_name(
     it diverged on most (the gene picks the onset, the daughter's value of it the vowel);
     if that name is taken, the next most diverged gene, and so on."""
     stem = list(parent[:_STEM])
+    # Names come from the body genes only, so the needs' genes (step 4) change none.
+    genes, parent_genes = genes[:GENE_COUNT], parent_genes[:GENE_COUNT]
     order: list[int] = np.argsort(-np.abs(genes - parent_genes), kind="stable").tolist()
     candidates = [_ONSETS[g] + _step(float(genes[g]), _VOWELS) for g in order]
     for candidate in candidates:
@@ -170,11 +240,18 @@ class Species:
     """The species subsystem. Read the phylogeny through `records`."""
 
     def __init__(
-        self, cfg: SpeciesConfig, population: Population, predator_min_diet: float = 1.0
+        self,
+        cfg: SpeciesConfig,
+        population: Population,
+        predator_min_diet: float = 1.0,
+        needs: NeedsConfig | None = None,
     ) -> None:
         self._cfg = cfg
         self._predator_diet = predator_min_diet
         self._population = population
+        # Groups (needs step 5): found at each census of a herd, only with the needs on.
+        self._needs = needs if needs is not None and needs.enabled else None
+        self._next_group = 1
         # Living creatures known at the last census, by id (sorted), and their species.
         self._creatures: Ids = np.zeros(0, dtype=np.int64)
         self._labels: Ids = np.zeros(0, dtype=np.int64)
@@ -187,8 +264,10 @@ class Species:
         self._peak = np.zeros(0, dtype=np.int32)
         # How long each species has been divided into separate groups, sim seconds.
         self._divided_s = np.zeros(0, dtype=np.float64)
-        self._founding = np.zeros((0, GENE_COUNT), dtype=np.float32)
-        self._centroid = np.zeros((0, GENE_COUNT), dtype=np.float32)
+        # As wide as the population's genomes (wider with the needs on, step 4).
+        width = int(population.genes.shape[1])
+        self._founding = np.zeros((0, width), dtype=np.float32)
+        self._centroid = np.zeros((0, width), dtype=np.float32)
         self._names: list[list[str]] = []
         self._taken: set[str] = set()
 
@@ -266,12 +345,25 @@ class Species:
         order = np.argsort(ids, kind="stable")
         self._creatures = ids[order].astype(np.int64)
         self._labels = labels[order]
+        needs = self._needs
+        if needs is not None and isinstance(population, Herd):
+            groups, self._next_group = find_groups(
+                population.positions, labels, population.groups, needs.group_link_cells,
+                needs.group_min_members, self._next_group,
+            )  # fmt: skip
+            population.set_census(labels, groups)
         return outputs
 
     def handle(self, event: InputEvent, ctx: Context) -> list[OutputEvent]:
         return []
 
     def get_state(self) -> Tree:
+        state = self._state()
+        if self._needs is not None:
+            state["next_group"] = self._next_group  # groups exist only with the needs on
+        return state
+
+    def _state(self) -> Tree:
         return {
             "creatures": self._creatures.copy(),
             "labels": self._labels.copy(),
@@ -297,9 +389,18 @@ class Species:
         self._members = np.array(tree["members"], dtype=np.int32)
         self._peak = np.array(tree["peak"], dtype=np.int32)
         self._divided_s = np.array(tree["divided_s"], dtype=np.float64)
-        self._founding = np.array(tree["founding"], dtype=np.float32).reshape(-1, GENE_COUNT)
-        self._centroid = np.array(tree["centroid"], dtype=np.float32).reshape(-1, GENE_COUNT)
+        self._next_group = int(tree.get("next_group", 1))
         names: list[str] = list(tree["names"])
+        # Rows as wide as they were saved (one row per name), then as the population's: the
+        # needs' genes added at their neutral value or dropped (step 4).
+        width = int(self._population.genes.shape[1])
+
+        def genomes(key: str) -> NDArray[np.float32]:
+            flat = np.array(tree[key], dtype=np.float32)
+            saved = flat.size // len(names) if names else width
+            return gn.fit_width(flat.reshape(-1, saved), width)
+
+        self._founding, self._centroid = genomes("founding"), genomes("centroid")
         self._names = [name.split(_SEPARATOR) for name in names]
         self._taken = {display(name) for name in self._names}
         n = len(self._names)
@@ -321,7 +422,7 @@ class Species:
         self._members = np.append(self._members, np.int32(0))
         self._peak = np.append(self._peak, np.int32(0))
         self._divided_s = np.append(self._divided_s, 0.0)
-        empty = np.zeros((1, GENE_COUNT), dtype=np.float32)
+        empty = np.zeros((1, self._centroid.shape[1]), dtype=np.float32)
         self._founding = np.concatenate([self._founding, empty])
         self._centroid = np.concatenate([self._centroid, empty])
         self._names.append([])
@@ -388,7 +489,7 @@ class Species:
         """Count members, update centroids, name the new species, record extinctions."""
         n = self.count
         members = np.bincount(labels, minlength=n + 1)[1:].astype(np.int32)
-        sums = np.zeros((n + 1, GENE_COUNT), dtype=np.float64)
+        sums = np.zeros((n + 1, genes.shape[1]), dtype=np.float64)
         np.add.at(sums, labels, genes.astype(np.float64))
         present = members > 0
         self._centroid[present] = (sums[1:][present] / members[present, None]).astype(np.float32)
@@ -419,5 +520,6 @@ class Species:
 
 
 def _distances(a: NDArray[np.float32], b: NDArray[np.float32]) -> NDArray[np.float32]:
-    """Genetic distance from every row of ``a`` to every row of ``b``, shape (|a|, |b|)."""
-    return np.abs(a[:, None, :] - b[None, :, :]).mean(axis=-1).astype(np.float32)
+    """Genetic distance from every row of ``a`` to every row of ``b``, shape (|a|, |b|), over
+    the genes that count (`genome.distance`)."""
+    return gn.distance(a[:, None, :], b[None, :, :])

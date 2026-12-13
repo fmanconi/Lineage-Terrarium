@@ -1,0 +1,86 @@
+[
+  {
+    "id": "dashboard-buttons",
+    "name": "Key Bar",
+    "description": "The bar of keys at the bottom right, with buttons that can be clicked.",
+    "default": true
+  },
+  {
+    "id": "purposeful-wanderer",
+    "name": "Steady Walking",
+    "description": "Animals walk on ahead instead of turning on the spot.",
+    "default": true
+  },
+  {
+    "id": "christmas-yule",
+    "name": "Winter Holidays",
+    "description": "Snowfall, lights on the trees, a star, and hats on the animals. Off unless switched on; with no choice saved it comes on by itself from 1 December to 10 January.",
+    "default": false
+  },
+  {
+    "id": "pack-warfare",
+    "name": "Packs and Rivals",
+    "description": "Animals of a species move together, larger groups keep a nest, and rival species face off.",
+    "default": true
+  },
+  {
+    "id": "dramatic-director",
+    "name": "Event Camera",
+    "description": "The camera goes to births, hunts, face-offs, deaths and rare genes as they happen.",
+    "default": true
+  },
+  {
+    "id": "footprints-trails",
+    "name": "Footprints and Trails",
+    "description": "Animals leave footprints, and the routes they take wear into game trails.",
+    "default": true
+  },
+  {
+    "id": "health-bars",
+    "name": "Health & Stats Bars",
+    "description": "Bars over the animals (hunger, health, stamina, thirst) in smart, always or focused mode, with [H]. Hunger is the simulation's energy; the others are drawn from what the animal does, not simulated.",
+    "default": true
+  },
+  {
+    "id": "seasons-flair",
+    "name": "Seasonal Details",
+    "description": "Falling leaves in autumn, blossom and pollen in spring, frost flecks in winter, a few motes in summer.",
+    "default": true
+  },
+  {
+    "id": "eco-heatmap",
+    "name": "Data Overlays",
+    "description": "Maps over the scene of plant cover, animal numbers and where animals have been.",
+    "default": false
+  },
+  {
+    "id": "biophony-soundscape",
+    "name": "Ambient Sound",
+    "description": "Sound from the scene: wind, surf, rain and the animals. U mutes, - and + set the volume, 0 resets it.",
+    "default": true
+  },
+  {
+    "id": "xl-scale",
+    "name": "Close Zoom and Body Sizes",
+    "description": "A closer zoom in the local view (Z or the mouse wheel), and a wider range of body sizes.",
+    "default": true
+  },
+  {
+    "id": "formicarium",
+    "name": "Ant Colonies",
+    "description": "Ant nests, scent trails, and ants that carry crumbs and leaves home and rush out when a large animal comes near.",
+    "default": true
+  },
+  {
+    "id": "fauna-analyst",
+    "name": "Fauna Analyst",
+    "description": "Ecosystem diagnostics from where the animals are: a population heatmap and each species' range. Cycle the layer with [X].",
+    "default": false
+  },
+  {
+    "id": "explorer-cctv",
+    "name": "Explorer & Wildlife CCTV",
+    "description": "Manual camera controls (WASD or arrows; R gives the camera back), 4 CCTV bookmarks (Shift+1..4 to save, 1..4 to visit), and a patrol through them (T).",
+    "default": true
+  }
+]

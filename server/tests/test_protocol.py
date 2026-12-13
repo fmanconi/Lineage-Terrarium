@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ import numpy as np
 import pytest
 from lineage_server.protocol import SCHEMA_PATH, encode
 from lineage_sim.config import parse_config
+from lineage_sim.fauna.genome import NeedsGene
+from lineage_sim.fauna.phenotype import needs_phenotype_config
 from lineage_sim.flora import RARE_GENES, Cover
 from lineage_sim.state import io
 from lineage_sim.world import World
@@ -155,6 +158,94 @@ def test_creatures_send_their_genomes_once(world: World) -> None:
     again = encode.creatures_message(world, sent)
     assert again["born"] == []
     assert again["ids"] == first["ids"]
+
+
+def test_the_needs_genes_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, step 4: with the needs off the fauna message is as before; on, it names
+    the four needs genes after the body genes and carries their [needs] keys."""
+    off = encode.fauna_message(world)
+    assert "needs_config" not in off
+    assert len(off["genes"]) == 14
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    message = encode.fauna_message(on)
+    assert errors(message, SCHEMA) == []
+    assert message["genes"] == [*off["genes"], *(gene.name for gene in NeedsGene)]
+    assert message["needs_config"] == needs_phenotype_config(on_config.needs)
+    born = encode.creatures_message(on)["born"]
+    assert born
+    assert all(len(entry["genome"]) == len(message["genes"]) for entry in born)
+
+
+def test_groups_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, step 5: the sim's groups, one per creature, only with the needs on."""
+    assert "groups" not in encode.creatures_message(world)
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    on.step(86_400)  # a census: groups are found
+    message = encode.creatures_message(on)
+    assert errors(message, SCHEMA) == []
+    assert message["groups"] == on.fauna.groups.tolist()
+    assert len(message["groups"]) == len(message["ids"])
+
+
+def test_thirst_drinking_and_flight_travel_only_with_the_needs_on(world: World) -> None:
+    """Step 6: each one's water in sixteenths, who drank, who flees; only with the needs on."""
+    off = encode.creatures_message(world)
+    assert not {"water", "drinking", "fleeing", "resting"} & set(off)
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    on.step(86_400)
+    message = encode.creatures_message(on)
+    assert errors(message, SCHEMA) == []
+    fauna = on.fauna
+    share = fauna.water / fauna.water_capacity
+    assert message["water"] == [min(int(s * 16), 15) for s in share]
+    ids = fauna.ids.tolist()
+    assert message["drinking"] == [i for i, d in zip(ids, fauna.drinking, strict=True) if d]
+    assert message["fleeing"] == [i for i, f in zip(ids, fauna.fleeing, strict=True) if f]
+    assert message["resting"] == [i for i, r in zip(ids, fauna.resting, strict=True) if r]
+    assert message["resting"]  # the satiated rest (step 3)
+    # A day by the island's water: someone drank in the last tick.
+    assert message["drinking"]
+
+
+def test_lakes_and_springs_travel_only_with_the_needs_on(world: World) -> None:
+    """ADR 0026, renderer step 6: the land carries each lake cell's depth and the springs,
+    only with the needs on."""
+    off = encode.land_message(world)
+    assert "lakes" not in off
+    assert "springs" not in off
+    config = parse_config(CONFIG.read_text(encoding="utf-8"))
+    on_config = replace(config, needs=replace(config.needs, enabled=True))
+    on = World.restore(on_config, io.loads(SAVE.read_bytes()))
+    land = encode.land_message(on)
+    assert errors(land, SCHEMA) == []
+    terrain = on.terrain
+    depth = decode(land["lakes"], terrain.height.size).reshape(terrain.height.shape)
+    # Water where the sim has a lake, at least its least depth, and nowhere else.
+    assert terrain.lakes.any()
+    assert np.array_equal(depth > 0, terrain.lakes)
+    least = on_config.needs.lake_min_depth - 0.5 / encode.LAKE_DEPTH_STEPS
+    assert depth[terrain.lakes].min() >= least
+    assert land["springs"] == [[int(c), int(r)] for r, c in terrain.springs]
+    assert land["springs"]
+
+
+def test_a_fight_is_an_event_with_its_winners_and_losers() -> None:
+    from lineage_sim.events import CreaturesFought
+
+    fight = CreaturesFought(9, 12.5, 30.25, (4, 5), (7,), 2, 3, 1.5, 0.8, (7,))
+    message = encode.events_message([fight])
+    assert message is not None
+    assert errors(message, SCHEMA) == []
+    assert message["events"] == [
+        {"kind": "fight", "t_ms": 9, "x": 12.5, "y": 30.25, "winners": [4, 5], "losers": [7],
+         "fallen": [7]}
+    ]  # fmt: skip
 
 
 def test_messages_are_pure_functions_of_the_world(world: World) -> None:

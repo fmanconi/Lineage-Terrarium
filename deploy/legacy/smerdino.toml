@@ -1,6 +1,6 @@
 # Lineage default configuration.
 #
-# Every tunable of the simulation lives here (CLAUDE.md Â§4.5). Each key carries a comment
+# Every tunable of the simulation lives here (CLAUDE.md §4.5). Each key carries a comment
 # with its units and intent. Code reads these values only through `lineage_sim.config`,
 # which rejects unknown sections and keys. The file is hashed into every run manifest and
 # milestone report, so changing a value changes the config hash.
@@ -23,9 +23,9 @@ winter_start = "12-21"
 
 [terrain]
 # Heights are dimensionless in [0, 1]; the sea surface sits near sea_base. Lengths are in
-# grid cells, rates per sim-year. One cell is 4 px on the 1024Ã—600 desk display.
+# grid cells, rates per sim-year. One cell is 4 px on the 1024×600 desk display.
 
-# Grid size in cells (width Ã— height). Changing it invalidates existing saves.
+# Grid size in cells (width × height). Changing it invalidates existing saves.
 grid_width = 256
 grid_height = 150
 # Width of the border band, in cells, over which tectonics fade to zero so the map edge
@@ -59,11 +59,11 @@ noise_large_octaves = 2
 noise_detail_octaves = 3
 # Weight of the detail relative to the continent shape, in [0, 1].
 noise_detail_share = 0.3
-# Radial falloff subtracted from the noise: strength Ã— distance^exponent, where distance
+# Radial falloff subtracted from the noise: strength × distance^exponent, where distance
 # is 0 at the map centre and 1 at the middle of each edge. Keeps land away from borders.
 falloff_strength = 0.4
 falloff_exponent = 3.0
-# Height units per unit of (noise âˆ’ falloff): overall relief of the island.
+# Height units per unit of (noise − falloff): overall relief of the island.
 relief_scale = 0.85
 
 # --- Fertility (mineral richness of the ground, [0, 1]) ---
@@ -100,7 +100,7 @@ relax_time_years = 3.0
 relax_blur_cells = 8
 
 # --- Erosion (mass-conserving exchange between neighbouring cells) ---
-# Slow creep: diffusion coefficient (cellsÂ² per year).
+# Slow creep: diffusion coefficient (cells² per year).
 creep_rate_per_year = 0.08
 # Landslides: share of the slope excess above talus_slope moved per year.
 thermal_rate_per_year = 40.0
@@ -197,7 +197,7 @@ snow_depth_span = 0.1
 # plant with growth gene 0 still reaches.
 growth_rate_max_per_year = 90.0
 growth_rate_min_share = 0.25
-# Tall plants grow slower: rate is divided by (1 + stature_slowdown Ã— height gene).
+# Tall plants grow slower: rate is divided by (1 + stature_slowdown × height gene).
 stature_slowdown = 2.0
 # Trade-offs: share of the growth rate given up at gene value 1.
 cost_frugality = 0.35
@@ -209,7 +209,7 @@ cost_evergreen = 0.25
 mortality_base_per_year = 0.5
 mortality_growth_per_year = 1.0
 mortality_stature_relief = 0.8
-# Wind exposure breaks tall plants: extra mortality = exposure_per_year Ã— height gene Ã—
+# Wind exposure breaks tall plants: extra mortality = exposure_per_year × height gene ×
 # exposure, where exposure is 1 at the waterline falling to 0 at shore_span above the
 # sea, and 0 at treeline_height rising to 1 at treeline_span above it. This sorts the
 # forms into belts: forest in sheltered ground, then shrub, grass, and lichen on the
@@ -225,7 +225,7 @@ winter_dieback_per_year = 10.0
 winter_reserve_biomass = 0.12
 
 # --- Fertility needs ---
-# Fertility a plant needs to grow at full rate: base + height share âˆ’ frugality relief,
+# Fertility a plant needs to grow at full rate: base + height share − frugality relief,
 # never below the floor. Growth and establishment scale with (fertility / need)^sharpness.
 need_base = 0.10
 need_height = 0.40
@@ -235,7 +235,7 @@ need_sharpness = 2.0
 
 # --- Soil building ---
 # Plants raise the fertility of their cell toward a cap that depends on their stature
-# (cap = base + height share Ã— height gene), at this rate times biomass.
+# (cap = base + height share × height gene), at this rate times biomass.
 soil_build_rate_per_year = 4.5
 soil_cap_base = 0.15
 soil_cap_height = 0.50
@@ -255,15 +255,15 @@ fruit_establishment_bonus = 0.5
 # resident's biomass when it takes over an occupied cell.
 seedling_biomass = 0.04
 takeover_keep = 0.3
-# Establishment probability scales with (suitability Ã— viability)^sharpness, where
+# Establishment probability scales with (suitability × viability)^sharpness, where
 # viability is the biomass the plant would reach at the site.
 establishment_sharpness = 2.0
-# Shading: a resident's canopy density is biomass Ã— (canopy_base + rest Ã— height gene);
+# Shading: a resident's canopy density is biomass × (canopy_base + rest × height gene);
 # seedlings under it get only the remaining light unless shade-tolerant.
 canopy_base = 0.2
 # Competition for an occupied cell: an invader wins with probability
-# sigmoid((its score âˆ’ resident's score âˆ’ margin) / softness), with
-# score = suitability Ã— viability Ã— (base + height). The margin protects residents from being
+# sigmoid((its score − resident's score − margin) / softness), with
+# score = suitability × viability × (base + height). The margin protects residents from being
 # replaced by their equals.
 competition_base = 0.4
 competition_softness = 0.025
@@ -290,7 +290,7 @@ nitrogen_fixer_growth_cost = 0.25
 mangrove_max_depth = 0.015
 mangrove_growth_cost = 0.30
 # Poisonous: grazers refuse this share of each bite, and energy from what they eat is
-# multiplied by 1 âˆ’ poisonous_toxicity (beyond 1 a meal costs more than it gives, so
+# multiplied by 1 − poisonous_toxicity (beyond 1 a meal costs more than it gives, so
 # grazers that learn from meals learn to avoid its form); costs growth.
 poisonous_toxicity = 1.5
 poisonous_refusal = 0.5
@@ -302,9 +302,9 @@ poisonous_growth_cost = 0.15
 fruiting_meal_bonus = 0.5
 fruiting_growth_cost = 0.15
 fruit_by_wind = false
-# Emergent: a crown above the canopy: its height counts Ã— (1 + emergent_height_bonus) for
+# Emergent: a crown above the canopy: its height counts × (1 + emergent_height_bonus) for
 # light (shade cast and competition), so it matters most in trees; needs this much more
-# fertility (Ã— 1 + factor), catches this many times more wind where the site is exposed,
+# fertility (× 1 + factor), catches this many times more wind where the site is exposed,
 # and costs growth.
 emergent_height_bonus = 0.5
 emergent_need_factor = 0.3
@@ -320,7 +320,7 @@ grazing_reserve_biomass = 0.08
 # --- Algae (M11): food at sea for swimmers ---
 # Algae grow on sea cells down to algae_max_depth (height units) below sea level where no
 # plant stands, towards algae_capacity biomass (0 turns algae off), logistically at
-# algae_growth_per_year Ã— daylight Ã— season, the season factor falling to
+# algae_growth_per_year × daylight × season, the season factor falling to
 # algae_winter_share in midwinter. Spores are everywhere: a habitable cell never holds
 # less than algae_seed. Grazers eat them like plants (down to grazing_reserve_biomass),
 # for algae_meal_share of a plant's energy; only creatures at ease in water smell them.
@@ -364,7 +364,7 @@ fire_loss_tree = 0.97
 fire_fertility_loss = 0.15
 scorch_days = 60.0
 # A volcano's cone and a crater (natural or the meteor's) leave the land round them bare
-# (R4; the owner, 2026-10-20): plants within barren_reach Ã— the event's radius are
+# (R4; the owner, 2026-10-20): plants within barren_reach × the event's radius are
 # destroyed, and nothing grows there for barren_days.
 barren_reach = 1.4
 barren_days = 120.0
@@ -418,17 +418,17 @@ hunter_wave_count = 8
 hunter_landing_cells = 8.0
 # Their size gene is the herd's mean plus hunter_size_margin: a little larger than their
 # prey, so that a kill feeds them (built at least medium-sized like strangers' hunters,
-# a pack of mass 3â€“5 among prey of 0.3 starved while it killed, M11).
+# a pack of mass 3–5 among prey of 0.3 starved while it killed, M11).
 hunter_size_margin = 0.1
 
 # --- Body (phenotype) ---
 # Mass grows geometrically with the size gene, from mass_min to mass_max.
 mass_min = 0.25
 mass_max = 16.0
-# Leg pairs = round(limbs gene Ã— limb_pairs_max).
+# Leg pairs = round(limbs gene × limb_pairs_max).
 limb_pairs_max = 4
 # Land speed (cells per hour) of a mass-1 creature with two leg pairs and no armour:
-# speed_base Ã— (speed_floor + (1 âˆ’ speed_floor) Ã— speed gene); it scales with
+# speed_base × (speed_floor + (1 − speed_floor) × speed gene); it scales with
 # mass^speed_mass_exponent.
 speed_base = 5.0
 speed_floor = 0.25
@@ -446,17 +446,17 @@ aquatic_land_slowdown = 0.6
 swim_speed = 4.0
 swim_floor = 0.15
 swim_limb_drag = 0.4
-# Sense range (cells) = sense_base + sense_gain Ã— sense gene.
+# Sense range (cells) = sense_base + sense_gain × sense gene.
 sense_base = 3.0
 sense_gain = 9.0
-# Lifespan (days) = lifespan_base Ã— mass^lifespan_mass_exponent; adults from
+# Lifespan (days) = lifespan_base × mass^lifespan_mass_exponent; adults from
 # maturity_share of it.
 lifespan_base = 45.0
 lifespan_mass_exponent = 0.25
 maturity_share = 0.15
 
 # --- Energy ---
-# Basal burn per hour = basal_rate Ã— mass^metabolic_exponent Ã— (1 + the costs below Ã— gene).
+# Basal burn per hour = basal_rate × mass^metabolic_exponent × (1 + the costs below × gene).
 basal_rate = 1.0
 metabolic_exponent = 0.75
 cost_speed = 0.5
@@ -469,9 +469,9 @@ cost_aquatic = 0.15
 # at rest: they wait between kills, as real predators do, and a pack outlasts a lean
 # spell (M11). Moving costs the same. 1 turns it off.
 hunter_rest_share = 0.2
-# Energy per cell travelled = move_cost Ã— mass^metabolic_exponent.
+# Energy per cell travelled = move_cost × mass^metabolic_exponent.
 move_cost = 0.35
-# Reserve a creature can hold = capacity_per_mass Ã— mass; newborn founders start at
+# Reserve a creature can hold = capacity_per_mass × mass; newborn founders start at
 # founder_energy_share of it.
 capacity_per_mass = 220.0
 founder_energy_share = 0.9
@@ -483,11 +483,11 @@ water_stress = 2.5
 wading_depth = 0.03
 
 # --- Eating ---
-# Plant biomass (in full cells) grazed per hour = graze_rate Ã— mass^metabolic_exponent Ã—
-# (graze_jaw_floor + (1 âˆ’ graze_jaw_floor) Ã— jaw gene).
+# Plant biomass (in full cells) grazed per hour = graze_rate × mass^metabolic_exponent ×
+# (graze_jaw_floor + (1 − graze_jaw_floor) × jaw gene).
 graze_rate = 0.05
 graze_jaw_floor = 0.5
-# Reach (M11): a creature reaches plants up to reach_at_unit_mass Ã— mass^(1/3) (in the
+# Reach (M11): a creature reaches plants up to reach_at_unit_mass × mass^(1/3) (in the
 # plants' height units: grass about 0.2, shrubs to 0.6, trees to 1, emergent crowns 1.5).
 # Of a taller plant it bites browse_floor of a full bite (low leaves, seedlings) plus the
 # rest in proportion to the share of the plant's height it reaches, and it smells that
@@ -497,20 +497,20 @@ browse_floor = 0.3
 # Energy in one full cell of plant biomass, and per unit of prey mass.
 plant_energy = 300.0
 meat_energy = 1600.0
-# Share of that energy absorbed: plants (1 âˆ’ diet)^diet_exponent, meat
+# Share of that energy absorbed: plants (1 − diet)^diet_exponent, meat
 # diet^meat_diet_exponent. Below 1 a meat exponent lets a little meat pay well, so a
 # lineage of the herd can take the first steps toward meat while grazers keep their
 # edge on plants (M11).
 diet_exponent = 1.0
 meat_diet_exponent = 1.0
 # Plant defence also poisons: energy from plants is multiplied by
-# 1 âˆ’ defence_toxicity Ã— the plant's defence gene (beyond 1, a defended plant costs more
+# 1 − defence_toxicity × the plant's defence gene (beyond 1, a defended plant costs more
 # than it gives). Grazers cannot sense defence, only plant form (M5).
 defence_toxicity = 0.5
 # Creatures with at least this diet gene hunt. Reach of a bite (cells). Attacks per hour
-# on a prey in reach. Attack power = mass Ã— (jaw_floor + jaw gene); defence = mass Ã—
-# (1 + armour_strength Ã— armour gene). A hit kills with probability
-# sigmoid(log(power / defence) / attack_softness) Ã— min(1, hunter speed / prey speed).
+# on a prey in reach. Attack power = mass × (jaw_floor + jaw gene); defence = mass ×
+# (1 + armour_strength × armour gene). A hit kills with probability
+# sigmoid(log(power / defence) / attack_softness) × min(1, hunter speed / prey speed).
 attack_min_diet = 0.15
 # A hunter spares its own kind (those it could mate with) unless they eat far more plants:
 # a diet gene at least prey_diet_gap below its own (M11; cannibal morphs, as in spadefoot
@@ -530,7 +530,7 @@ attack_softness = 0.35
 attack_cost = 1.5
 # Cover (M11): prey standing among plants taller than it reaches is hidden by the share
 # of the plants' height above its reach, times their density (biomass over [flora]
-# closed_canopy_biomass, at most 1). A kill's chance is Ã— (1 âˆ’ cover_protection Ã—
+# closed_canopy_biomass, at most 1). A kill's chance is × (1 − cover_protection ×
 # hidden): small bodies hide in shrubs and forest, large ones cannot. 0 turns it off.
 cover_protection = 0.6
 
@@ -538,8 +538,8 @@ cover_protection = 0.6
 # The dead leave carrion on land, in units of meat mass: what a hunter could not eat of
 # its kill, and carcass_share of the body of those that starved or died of age (the
 # drowned are lost). It rots with time constant carrion_decay_hours. Creatures that digest
-# meat (diet gene â‰¥ attack_min_diet) eat it where they stand, at scavenge_rate Ã—
-# mass^metabolic_exponent meat mass per hour, for meat_energy Ã— their meat efficiency.
+# meat (diet gene ≥ attack_min_diet) eat it where they stand, at scavenge_rate ×
+# mass^metabolic_exponent meat mass per hour, for meat_energy × their meat efficiency.
 carcass_share = 0.5
 carrion_decay_hours = 72.0
 # Nutrients return to the soil (M11): fertility added to a land cell per unit of plant
@@ -550,7 +550,7 @@ dung_fertility = 0.05
 carrion_fertility = 0.2
 # Seeds in guts (M11): a creature grazing a fruiting plant swallows one of its seeds at
 # gut_seeds_per_hour (per hour of full bites; it holds one at a time) and drops it where
-# it is gut_passage_hours later (0.5â€“1.5 Ã— that, at random), where it takes as any seed
+# it is gut_passage_hours later (0.5–1.5 × that, at random), where it takes as any seed
 # does. 0 turns it off (then set [flora] fruit_by_wind, the stand-in, for a fair compare).
 gut_seeds_per_hour = 0.5
 gut_passage_hours = 12.0
@@ -559,7 +559,7 @@ gut_passage_hours = 12.0
 # (cause: burnt; the burnt leave no carrion). Swimmers in water are safe.
 fire_damage_per_hour = 1.0
 # A volcano's cone or a crater (any, the meteor's too) kills every creature within
-# blast_kill_reach Ã— its radius (cells) where it rises or strikes (R4; the owner,
+# blast_kill_reach × its radius (cells) where it rises or strikes (R4; the owner,
 # 2026-10-21): none is left standing on new rock. The meteor's own blast reaches further
 # ([presence] meteor_blast_factor).
 blast_kill_reach = 1.0
@@ -576,14 +576,14 @@ compat_distance = 0.10
 repro_energy_share = 0.6
 repro_cooldown_days = 2.5
 # Soft caps (M11): a pair that may breed first waits, on average,
-# crowding_wait_days Ã— c / (1 âˆ’ c), with c = (N / cap)^crowding_exponent, N the living of
+# crowding_wait_days × c / (1 − c), with c = (N / cap)^crowding_exponent, N the living of
 # its kind (predators or the rest) and cap population_cap or predator_cap. Near zero on a
 # sparse island, without end at the cap; births then answer to how many died, not only to
 # a hard stop. The caps stay as ceilings. 0 turns the wait off (hard caps alone).
 crowding_wait_days = 5.0
 crowding_exponent = 4.0
 # Each parent invests repro_investment_share of its capacity; birth_efficiency of the sum
-# is shared among 1 + round(brood gene Ã— (brood_max âˆ’ 1)) young.
+# is shared among 1 + round(brood gene × (brood_max − 1)) young.
 repro_investment_share = 0.25
 birth_efficiency = 0.8
 brood_max = 4
@@ -601,21 +601,21 @@ rare_loss_probability = 0.02
 rare_slots = 8
 
 # --- Rare genes (M7; table in lineage_sim/rare.py and docs/design/creatures.md) ---
-# Each rare gene costs resting burn, like a body gene: basal_rate Ã— mass^metabolic_exponent
-# Ã— its *_burn_cost, on top of the body's own.
-# Venom: attack power Ã— venom_attack_factor, so a hunter kills prey far larger than itself.
+# Each rare gene costs resting burn, like a body gene: basal_rate × mass^metabolic_exponent
+# × its *_burn_cost, on top of the body's own.
+# Venom: attack power × venom_attack_factor, so a hunter kills prey far larger than itself.
 venom_attack_factor = 3.0
 venom_burn_cost = 0.2
-# Toxic (warning colours): a hunter's chance of killing it is Ã— toxic_kill_factor.
+# Toxic (warning colours): a hunter's chance of killing it is × toxic_kill_factor.
 toxic_kill_factor = 0.2
 toxic_burn_cost = 0.15
-# Giant: mass Ã— giant_mass_factor, and everything that scales with mass scales with it as
+# Giant: mass × giant_mass_factor, and everything that scales with mass scales with it as
 # for the size gene (reserve, attack, defence, burn, speed, lifespan); matures
 # giant_maturity_factor times later on top.
 giant_mass_factor = 2.0
 giant_maturity_factor = 1.5
 giant_burn_cost = 0.2
-# Longevity: lifespan Ã— longevity_factor (maturity unchanged); broods Ã— longevity_brood_factor
+# Longevity: lifespan × longevity_factor (maturity unchanged); broods × longevity_brood_factor
 # (rounded, at least one young), and longevity_cooldown_factor times as long a wait between
 # broods (about as many young in a lifetime, but generations come slower: M7's first run
 # saw longevity sweep a herd when only broods were halved).
@@ -635,9 +635,9 @@ hibernation_daylight = 0.2
 hibernation_wake_share = 0.3
 hibernation_burn_share = 0.2
 hibernation_ageing_share = 0.25
-# Photosynthesis: gains photosynthesis_rate Ã— mass^metabolic_exponent energy per hour in
+# Photosynthesis: gains photosynthesis_rate × mass^metabolic_exponent energy per hour in
 # full daylight on land, less under plants that shade it (flora canopy), none in water or
-# in the dark; land speed Ã— photosynthesis_land_speed.
+# in the dark; land speed × photosynthesis_land_speed.
 photosynthesis_rate = 1.2
 photosynthesis_burn_cost = 0.3
 photosynthesis_land_speed = 0.7
@@ -652,7 +652,7 @@ night_sight = 0.3
 # square-root hour; wander_noise of full speed is added to its steering along it.
 wander_noise = 0.35
 wander_turn = 0.5
-# Ancestral instincts: weights of the direct sense â†’ steering connections in a founder.
+# Ancestral instincts: weights of the direct sense → steering connections in a founder.
 instinct_food = 1.6
 instinct_prey = 1.6
 instinct_flee = 2.0
@@ -696,21 +696,21 @@ learned_max = 3.0
 # Without it, weights that no reward depends on random-walk to the limit.
 forget_hours = 72.0
 # Learning from meals (M5, like taste aversion): after each bite of plants the learned
-# gain on that plant form's sense (low or woody growth) moves by learning rate Ã—
-# meal_learning_gain Ã— share of a full bite Ã— (this bite's value âˆ’ the creature's usual
+# gain on that plant form's sense (low or woody growth) moves by learning rate ×
+# meal_learning_gain × share of a full bite × (this bite's value − the creature's usual
 # meal value). Value is the share of the plant's energy really got, after toxins; the
 # usual value is a running average over meal_memory_hours.
 meal_learning_gain = 1.0
 # Weight of trial-and-error learning (node perturbation through steering noise) on all
-# learned gains, Ã— learning rate. 0 leaves learning from meals alone.
+# learned gains, × learning rate. 0 leaves learning from meals alone.
 perturbation_gain = 0.25
 meal_memory_hours = 24.0
-# Diet traditions (social learning): at birth a newborn takes on social_copy_max Ã— its
+# Diet traditions (social learning): at birth a newborn takes on social_copy_max × its
 # SOCIAL gene of its mother's learned plant-form gains (only those). Its own meals then
 # confirm or correct them, and forgetting fades what is never confirmed. Copying is free;
 # whether it pays is left to evolution.
 social_copy_max = 1.0
-# Basal-burn cost of the learning gene, like the body costs above (Ã— gene): a brain
+# Basal-burn cost of the learning gene, like the body costs above (× gene): a brain
 # that learns is expensive tissue.
 cost_learning = 0.05
 # A creature is competent from the first time its energy balance, averaged with this
@@ -758,7 +758,7 @@ moonlight_after_hours = 72.0
 plant_full_light = 0.25
 plant_light_days = 7.0
 # God powers: a button fires one, at most once per god_cooldown_days (sim-days). The
-# island draws which: power p has weight god_weight_p Ã— (1 + god_need_gain Ã— need_p),
+# island draws which: power p has weight god_weight_p × (1 + god_need_gain × need_p),
 # needs in [0, 1]: rain, a fire burning (1) or the season's dryness; seed, the share of
 # land without plants; ark, how far creatures are below ark_need_creatures, or 1 when the
 # herd has reached [fauna] hunter_wave_herd with no predators alive; meteor, none.
@@ -771,13 +771,13 @@ god_weight_ark = 1.0
 ark_need_creatures = 40
 # Meteor: strikes a random land cell, digging a crater of meteor_radius_cells and
 # meteor_depth (height units; rim and fertility as [terrain] crater_*). Plants in the
-# bowl are destroyed and creatures within meteor_blast_factor Ã— the radius are killed.
+# bowl are destroyed and creatures within meteor_blast_factor × the radius are killed.
 meteor_radius_cells = 8.0
 meteor_depth = 0.15
 meteor_blast_factor = 2.0
 # Rain: puts out every fire; for rain_days (sim-days) the land is wet: no fire starts or
 # spreads beyond the wet rate ([flora] fire_wet_spread) and plants grow
-# Ã— (1 + rain_growth_boost). Soil fertility rises by rain_fertility of its room to 1.
+# × (1 + rain_growth_boost). Soil fertility rises by rain_fertility of its room to 1.
 rain_days = 5.0
 rain_growth_boost = 0.5
 rain_fertility = 0.05
@@ -800,9 +800,9 @@ longitude = 10.4017
 
 [weather]
 # Rain of the island's own (R4; the owner, 2026-10-20). Spells of rain begin at random,
-# at these rates per month (30 days) in each season, and last rain_hours_minâ€“max hours
+# at these rates per month (30 days) in each season, and last rain_hours_min–max hours
 # (uniform). Of the spells, thunder_share bring thunder (seen and heard only: it starts
-# nothing) and storm_share are thunderstorms, storm_hours_minâ€“max long, whose lightning
+# nothing) and storm_share are thunderstorms, storm_hours_min–max long, whose lightning
 # is the only thing that sets the land alight ([flora] fire_strikes_per_storm_hour). The
 # rain god power ([presence] rain_days) is a soaking rain of its own: it puts fires out
 # and never strikes.
@@ -817,7 +817,7 @@ storm_share = 0.12
 storm_hours_min = 1.0
 storm_hours_max = 6.0
 # Overcast (round 5, the owner): between spells of rain the sky clouds over at this rate
-# per month, for cloud_hours_minâ€“max hours (uniform). It is only seen (a greyer day on the
+# per month, for cloud_hours_min–max hours (uniform). It is only seen (a greyer day on the
 # screen): plants and animals live under the same light, and fire is not slowed.
 cloud_spells_per_month = 8.0
 cloud_hours_min = 3.0
@@ -826,7 +826,7 @@ cloud_hours_max = 36.0
 [chronicle]
 # The chronicle (M9): detectors turn what happens into dated entries with English text and
 # an importance from 1 to 5: 1 background, 2 minor, 3 notable, 4 major, 5 historic
-# (ADR 0017). Entries at notable_importance and above count as notable (M9: 2â€“15 per
+# (ADR 0017). Entries at notable_importance and above count as notable (M9: 2–15 per
 # sim-month); those at major_importance and above are pushed to the phone (S4).
 notable_importance = 3
 major_importance = 4
@@ -836,7 +836,7 @@ daily_cap = 3
 # Deduplication: an entry of the same kind about the same subject within dedup_days
 # (sim-days) is dropped. Records, booms and crashes, and migrations have their own gaps.
 dedup_days = 7.0
-# Importance of each kind of entry (1â€“5).
+# Importance of each kind of entry (1–5).
 importance_first_life = 5  # the first creatures land on an empty world
 importance_last_creature = 5  # the last creature dies
 importance_world_end = 5  # the world ends: life has collapsed (M10)

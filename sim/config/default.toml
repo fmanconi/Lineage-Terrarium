@@ -905,6 +905,217 @@ species_anniversary_days = 365.0
 # Sim-days after the first creatures land before life counts as established.
 established_days = 30.0
 
+[needs]
+# Needs beyond hunger: thirst and the fresh water it seeks (ADR 0026, docs/design/needs.md).
+# An optional section: absent means off. With enabled = false nothing below is computed and
+# a world is bit-identical to one without the section.
+enabled = false
+# Lakes are the basins of the land, filled to their lowest rim. A lake needs water standing at
+# least this deep (height units) somewhere, and at least this many cells.
+lake_min_depth = 0.02
+lake_min_cells = 6
+# Springs rise on slopes, one at most within this many cells of another (cells).
+spring_spacing_cells = 16
+# ... between these shares of the island's highest ground above the sea (0 shore, 1 peak).
+spring_low = 0.15
+spring_high = 0.8
+# --- Thirst (docs/design/needs.md §4) ---
+# Every creature carries a water reserve of water_per_mass × mass (water units); it is born
+# with it full and dies of thirst when it reaches 0.
+water_per_mass = 1.0
+# Drain per hour at rest = water_rate × mass^[fauna] metabolic_exponent (water units): a
+# resting creature of mass 1 empties in about 2 days, a large one lasts longer. The torpid
+# lose [fauna] hibernation_burn_share of it.
+water_rate = 0.02
+# ... plus this per cell travelled × mass^metabolic_exponent: walking all day about doubles it.
+water_move_cost = 0.003
+# Water from food, per unit of energy eaten (water units per energy unit): meat × the diet
+# gene (a hunter absorbs the water of its prey, a grazer that nibbles meat little of it),
+# fresh plants less. A grazer feeding all day gets about half the water it burns at rest
+# (fresh forage), a hunter more than it burns: hunters drink little. With plants at 0.0005
+# (2026-11-11) grazers got 4% of it and thirst was 72-98% of all deaths.
+meat_water = 0.02
+plant_water = 0.007
+# Drinking: a creature within drink_cells of a lake cell or a spring drinks drink_rate of its
+# capacity per hour (a share; 2 fills an empty reserve in half an hour).
+drink_rate = 2.0
+drink_cells = 1.5
+# Below thirst_share of its reserve water is urgent: the brain's WATER_X/Y sense (the way to
+# the nearest water within its sense range) is scaled by 1 − reserve / thirst_share, 0 above.
+thirst_share = 0.5
+# Founders' instinct: weight of WATER_X/Y → steering in a founder's brain (as [fauna]
+# instinct_food). Without it the first herd dies of thirst before anything can evolve.
+instinct_water = 4.0
+# How far a creature senses fresh water (cells; 0: its sense range, [fauna] sense_base +
+# sense_gain × gene, 3–12). Water is smelled and known from further than prey is seen; at the
+# sense range alone three quarters of the thirsty sensed none, and they died of it
+# (2026-11-11, 40 days after the founders, seed 2). Until memory of places (needs §6).
+water_sense_cells = 24.0
+# Search: a thirsty creature that senses no water follows its roaming heading at this share
+# of full speed (instead of [fauna] wander_noise), so it covers ground until water comes
+# into sense range. Without it the thirsty die where they stand (2 years × 3 seeds: 65% of
+# the thirst deaths had no water within 13 cells).
+search_share = 1.0
+# Founders, hunters and the ark land within this many cells of fresh water, where some land
+# is (cells; 0: anywhere, as without the needs).
+landing_water_cells = 6.0
+# --- Satiated rest (§5) ---
+# A creature with energy at or above rest_energy_share and water at or above rest_water_share
+# of capacity is satiated: it stops roaming ([fauna] wander_noise is off for it), it does not
+# smell for food (it grazes where it stands), and a steering weaker than rest_still_below of
+# full speed leaves it standing. Mates and threats still move it. Tuned on 2 years × 3 seeds
+# (docs/design/needs.md §13): of the points tried, the one that met N2 and N5 in every seed
+# and N3 in most; water at rest = thirst_share, so a fed creature is resting or thirsty.
+rest_energy_share = 0.55
+rest_water_share = 0.5
+rest_still_below = 0.5
+# --- The needs' genes (§4, step 4) ---
+# With the needs on the genome has four more genes, WATER_ECONOMY, RESERVE, RANGE and
+# GREGARIOUS, each in [0, 1]. Each acts through d = 2 × (gene - 0.5), in [-1, 1]: at 0.5 a
+# creature is the one it would be without them (a save written without the genes reads them
+# as 0.5), above it gains one way and pays another, below the reverse.
+# A new species lands with each needs gene at 0.5 + a normal draw of this spread (one draw
+# per species), then its members spread round it as for every gene ([fauna] founder_spread).
+founder_gene_spread = 0.05
+# WATER_ECONOMY: water drain × (1 - economy_saving × d); land and swim speed ×
+# (1 - economy_slowdown × d); the wait between broods ([fauna] repro_cooldown_days) ×
+# (1 + economy_breed_delay × d). At 1 a creature burns half the water, is 15% slower and
+# waits 30% longer to breed; at 0 the reverse.
+economy_saving = 0.5
+economy_slowdown = 0.15
+economy_breed_delay = 0.3
+# RESERVE: water and energy capacity × (1 + reserve_gain × d) (water and fat); speed ×
+# (1 - reserve_slowdown × d) (the weight carried); resting burn × (1 + reserve_burn × d).
+reserve_gain = 0.4
+reserve_slowdown = 0.1
+reserve_burn = 0.15
+# RANGE and GREGARIOUS: brain upkeep added to the resting burn's upkeep sum, as the body
+# genes' costs ([fauna] cost_learning): + cost × d. They act only from step 5 (memory of
+# places, groups); until then they are cost alone, kept small.
+cost_range = 0.03
+cost_gregarious = 0.03
+# --- Drought (step 5) ---
+# Lakes are filled by the rain. Each hour without rain adds to a count of dry hours; each hour
+# of rain takes lake_refill_per_rain_hour of them away (240: an hour of rain gives back ten
+# dry days, so a spell of rain all but resets the count). After lake_dry_after_days of dry
+# days a lake loses lake_dry_rate of its depth a day (height units), at most lake_dry_max: a
+# lake shallower than lake_min_depth + that dries, deeper ones shrink from the shore. Read
+# once a sim-day, on the terrain tick. Springs never dry. Lakes stand 0.02-0.06 deep (median
+# 0.03-0.04, 3 islands at year 2): at most 0.03 leaves the deepest tenth to a quarter. With
+# 24 and 0.05 (2026-11-12) the count drifted up under the island's own rain (22 dry days on
+# one island at year 2) and a dry summer emptied every lake.
+lake_dry_after_days = 7.0
+lake_dry_rate = 0.002
+lake_dry_max = 0.03
+lake_refill_per_rain_hour = 240.0
+# --- Memory of places and travel (§6, step 5) ---
+# A creature remembers the fresh water it has seen: up to memory_slots_min (RANGE gene 0) …
+# memory_slots_max (RANGE 1) places, each kept while it is within memory_cells × (1 +
+# range_reach × d) cells of it (d = 2 × (RANGE − 0.5)) and forgotten when it finds it dry. A
+# place seen within memory_merge_cells of one remembered is the same place. Thirsty with no
+# water in sense, it travels to the nearest place it remembers (its WATER_X/Y sense points
+# there, it walks at search_share); with none it searches as before. Newborns copy their
+# mother's.
+memory_slots_min = 1
+memory_slots_max = 5
+memory_cells = 60.0
+range_reach = 0.5
+memory_merge_cells = 6.0
+# --- Groups (§7, step 5) ---
+# Once a sim-day, after the species census, creatures of one species linked by steps of at
+# most group_link_cells (cells) form a group of at least group_min_members, with an id that
+# persists (the one most of its members had). Newborns take their mother's.
+group_link_cells = 4.0
+group_min_members = 2
+# GREGARIOUS: a steering of cohesion × d toward the nearest of its kind (its NEIGHBOUR sense)
+# when that one is further than group_space_cells; below 0.5 it keeps away instead.
+cohesion = 0.3
+group_space_cells = 2.0
+# Vigilance: a threat sensed by one member is sensed by every member within vigilance_cells.
+vigilance_cells = 6.0
+# Hunting in a pack: kill chance × (1 + pack_bonus × helpers), the helpers being members of
+# the hunter's group within pack_reach_cells of the prey, at most pack_most.
+pack_bonus = 0.25
+pack_reach_cells = 3.0
+pack_most = 3
+# The cost: up to drinkers_per_source creatures drink at full rate from one water cell; more,
+# and each drinks drinkers_per_source / drinkers of it.
+drinkers_per_source = 3.0
+# --- Fights (§7, step 5) ---
+# Rivals (adults of different species, neither the other's prey) within fight_cells of each
+# other fight where both need the same thing: within contest_cells of fresh water when both are
+# below rest_water_share, or on food when both are below rest_energy_share. A side is the
+# creature and the members of its group within side_cells of it; strength the sum of attack
+# and defence. Every member pays fight_cost of its energy capacity, the losers fight_wound
+# more and flee for flee_hours (a loser left with no energy dies, cause "fought"). A tie goes
+# to the older leader, then the one with more energy, then the lower id. The same two sides
+# (groups, or lone creatures) do not fight again within fight_cooldown_days (N8).
+fight_cells = 1.5
+contest_cells = 3.0
+side_cells = 4.0
+fight_cost = 0.03
+fight_wound = 0.2
+flee_hours = 2.0
+fight_cooldown_days = 1.0
+# The chronicle tells a fight at fight_importance, at fight_notable_importance when
+# fight_notable_members or more fought or one died; once per pair of species per
+# fight_gap_days.
+fight_importance = 2
+fight_notable_importance = 3
+fight_notable_members = 6
+fight_gap_days = 7.0
+# --- Hardship told (step 6) ---
+# The chronicle tells, once a day, a species that lost hardship_min_deaths or more of its
+# members to thirst, or to hunger, since the day before: at hardship_importance, at
+# hardship_notable_importance when that is hardship_notable_share or more of its members;
+# once per species and cause per hardship_gap_days.
+hardship_min_deaths = 3
+hardship_importance = 2
+hardship_notable_importance = 3
+hardship_notable_share = 0.2
+hardship_gap_days = 7.0
+# The cost of the ground (phase 9, docs/design/needs.md §16). Off by default; with it on,
+# the energy a step costs is multiplied by how hard the ground is for that body:
+#   1 + slope_cost × slope × climb + forest_cost × density × bulk
+terrain_cost = false
+# Slope is the height change per cell (height units); this much is a full slope (1.0). The
+# steepest 1% of an island's land is about 0.05.
+slope_scale = 0.05
+# Extra cost of a step on a full slope, and in a full forest (closed canopy), at climb = bulk = 1.
+slope_cost = 1.5
+forest_cost = 1.0
+# How hard a slope is for a body: climb = (0.4 + climb_size × SIZE + climb_armour × ARMOUR)
+# × (1 + climb_aquatic × AQUATIC) × (1 − climb_limbs × LIMBS). Big, armoured and swimming
+# bodies climb badly; legs help.
+climb_size = 0.8
+climb_armour = 0.6
+climb_aquatic = 0.5
+climb_limbs = 0.8
+# How much a forest hinders a body: bulk = bulk_floor + bulk_size × SIZE. Small bodies slip through.
+bulk_floor = 0.3
+bulk_size = 1.4
+# With the cost on, brains also feel the way the slope and the forest rise (four senses). A
+# founder arrives keeping off the ground that costs its body most: its direct weight on those
+# senses is -instinct_terrain × climb (slope) and × bulk (forest). The senses are the field's
+# difference a few cells either side times terrain_sense_gain, squashed into (-1, 1).
+instinct_terrain = 2.0
+terrain_sense_gain = 3.0
+# Risk by ground and company (docs/design/niches-literature.md): the kill chance depends on where
+# the prey stands and who stands beside it. Off by default; with it on:
+#   x (1 - refuge_strength × advantage): advantage is how much dearer the ground is for the hunter
+#     than for the prey at the prey's cell, (effort_hunter - effort_prey) / effort_hunter in [0, 1]
+#     (the cost of the ground above): a small climber on a slope, a small body in a forest;
+#   x (1 - dilution_strength × min(1, kin / dilution_full)): kin is the prey's own kind within
+#     dilution_cells (cells), the share of the risk each member carries;
+#   x (1 + pool_bonus) on prey that is drinking (thirsty and within drinking reach of water).
+# Too large a refuge lets prey escape regulation (Crowley): watch the hunters' numbers.
+refuge = false
+refuge_strength = 0.5
+dilution_strength = 0.4
+dilution_cells = 3.0
+dilution_full = 4
+pool_bonus = 0.3
+
 [schedule]
 # Subsystem tick periods, in sim seconds (1 sim second = 1 wall second on the device).
 # Ticks fire at whole multiples of the period since world creation, so results do not

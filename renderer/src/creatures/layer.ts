@@ -88,6 +88,15 @@ import type { CreatureSeed } from "./seed";
 import type { Footprints, Passable } from "./habitat";
 import { dotOf, dotSize } from "./markers";
 import { Flecks, bite, flecks, type Food } from "./eating";
+import { NO_STRAIN, leanUnder, paceUnder, pantUnder, shoreSpot, type Strain } from "./needs";
+import {
+  FLEE_HURRY,
+  RETREAT_CELLS as FIGHT_RETREAT_CELLS,
+  blowAt,
+  fightLasts,
+  limpPace,
+  lineUp,
+} from "./fight";
 import {
   BITE_INTO,
   DUST,
@@ -345,6 +354,19 @@ interface Creature {
   food: Food;
   /** The phase of its last bite, to know when a fleck is thrown. */
   bitePhase: number;
+  /** How hungry and thirsty it is (needs step 6, `needs.ts`): thin, panting, low, slow. */
+  strain: Strain;
+  /** The sim's group it is in (needs step 6): 0 for none. */
+  group: number;
+  /**
+   * In a fight of the sim (needs step 6, `fight.ts`): seconds since it began and how long
+   * it is drawn, where the other side stands, whether its side lost, its blows' offset.
+   */
+  fight?: { age: number; lasts: number; enemy: Point; loser: boolean; offset: number };
+  /** Fleeing a lost fight, as the sim says (needs step 6): it limps and hurries. */
+  fleeing: boolean;
+  /** Drinking (needs step 6): which way the water lies from where it stands. */
+  drinkFacing?: number;
   /** Every sprite of the body with its colour and opacity out of water. */
   paints: { sprite: Sprite; colour: number; alpha: number }[];
   /** The water it was last coloured for (`seaKey`), -1 for none. */
@@ -418,6 +440,14 @@ const DUST_PIXELS = 5;
 const KICK_BACK = 0.6;
 /** An eating animal's pause is kept at least this long (seconds), so it does not stroll off. */
 const EAT_HOLD_S = 1;
+/**
+ * A drinker further than this from the shore it drinks at (a share of its length and some
+ * cells: more than a walk counts as arrived, `motion.ts`) walks there before it laps.
+ */
+const DRINK_REACH_SHARE = 0.2;
+/** At the end of its water, an animal hangs its head this share as far as in a storm. */
+const THIRST_HUNCH = 0.8;
+const DRINK_REACH = 0.15;
 /** Ripples round a walker in the water: the foam's white. */
 const RIPPLE_TINT = 0xf4fbff;
 /** The most foam dashes of swimmers' wakes out at once (R5, `wake.ts`). */
@@ -512,7 +542,12 @@ export class CreatureLayer {
     skirmish: (x, y) => {
       this.skirmish(x, y);
     },
+    // The sim's groups, when the stream has them (needs step 6).
+    simGroups: () => this.simGroups,
+    homes: new Map(),
   };
+  /** Whether the stream says which group each animal is in (needs step 6, `setGroup`). */
+  simGroups = false;
   /** How overcast the sky is (0–1, R4's): no animal basks under cloud. */
   private overcast = 0;
   /** Creatures that died, going where they fell. */
@@ -530,8 +565,8 @@ export class CreatureLayer {
    * frame were much of what the collector had to clear).
    */
   private living: Creature | null = null;
-  /** What an animal is posed from now (`posedAsBefore`): its joints (at most 16) and seven more. */
-  private readonly posedNow = new Float64Array(16 * 2 + 7);
+  /** What an animal is posed from now (`posedAsBefore`): its joints (at most 16) and nine more. */
+  private readonly posedNow = new Float64Array(16 * 2 + 9);
   private readonly walker: Walker = { head: { x: 0, y: 0 }, heading: 0, pace: 0, length: 0 };
   private readonly livingGround = (x: number, y: number): boolean =>
     this.passable(x, y, this.living?.plan.swims ?? false);
@@ -657,8 +692,14 @@ export class CreatureLayer {
     // Asleep it sleeps on, lying as it lay (R5).
     carrySleep(creature.sleep, old.sleep);
     creature.drench = old.drench;
-    // A face-off under way goes on (the packs, `creatures/pack.ts`).
+    // A face-off under way goes on (the packs, `creatures/pack.ts`); its needs and group
+    // are as they were (needs step 6), and a drinker keeps facing the water.
     creature.pack = old.pack;
+    creature.strain = old.strain;
+    creature.group = old.group;
+    creature.fleeing = old.fleeing;
+    if (old.fight !== undefined) creature.fight = old.fight;
+    if (old.drinkFacing !== undefined) creature.drinkFacing = old.drinkFacing;
     if (old.sleep.share > 0 && old.joints.length === creature.joints.length) {
       creature.joints.forEach((joint, i) => {
         joint.x = old.joints[i]?.x ?? joint.x;
@@ -821,7 +862,98 @@ export class CreatureLayer {
   fighting(index: number): boolean {
     const creature = this.creatures[index];
     if (creature === undefined) return false;
-    return creature.pack.stare > 0 || creature.pack.retreats || creature.hunt !== undefined;
+    return (
+      creature.pack.stare > 0 ||
+      creature.pack.retreats ||
+      creature.hunt !== undefined ||
+      creature.fight !== undefined
+    );
+  }
+
+  /** Slot `index`'s animal flees a lost fight, as the sim says (needs step 6). */
+  setFleeing(index: number, fleeing: boolean): void {
+    const creature = this.creatures[index];
+    if (creature !== undefined) creature.fleeing = fleeing;
+  }
+
+  /** Slot `index`'s animal rests, satiated, as the sim says (needs step 6): it strolls little. */
+  setResting(index: number, rests: boolean): void {
+    const motion = this.creatures[index]?.motion;
+    if (motion !== null && motion !== undefined) motion.rests = rests;
+  }
+
+  /**
+   * A fight of the sim (needs step 6, `fight.ts`): the animals in slots `winners` and
+   * `losers` line up face to face across (x, y), stare, trade blows, and the losers back
+   * off; each goes to where the sim has it once it is over. Those not drawn, torpid,
+   * arriving, hunting, held or staged by hand stay out of it. Returns how many fight here.
+   */
+  fight(
+    winners: readonly number[],
+    losers: readonly number[],
+    x: number,
+    y: number,
+    byHand = false,
+  ): number {
+    if (this.showing !== "bodies") return 0;
+    const able = (slots: readonly number[]): Creature[] =>
+      slots
+        .map((slot) => this.creatures[slot])
+        .filter(
+          (c): c is Creature =>
+            c !== undefined &&
+            c.motion !== null &&
+            c.joints[0] !== undefined &&
+            !c.torpid &&
+            c.arriving === undefined &&
+            c.hunt === undefined &&
+            c.held === undefined &&
+            (c.staged !== true || byHand),
+        );
+    const won = able(winners);
+    const lost = able(losers);
+    if (won.length === 0 || lost.length === 0) return 0;
+    const heads = (side: Creature[]): Point[] => side.map((c) => c.joints[0] as Point);
+    const stands = lineUp(heads(won), heads(lost), { x, y });
+    const lasts = fightLasts(won.length + lost.length);
+    const front = (side: readonly { x: number; y: number }[]): Point => ({
+      x: side.reduce((sum, s) => sum + s.x, 0) / side.length,
+      y: side.reduce((sum, s) => sum + s.y, 0) / side.length,
+    });
+    const enemyOfWinners = front(stands.losers);
+    const enemyOfLosers = front(stands.winners);
+    const stage = (side: Creature[], at: typeof stands.winners, loser: boolean): void => {
+      side.forEach((creature, k) => {
+        const stand = at[k];
+        const motion = creature.motion;
+        if (stand === undefined || motion === null) return;
+        creature.deferred ??= { x: motion.anchor.x, y: motion.anchor.y };
+        // One staged by hand stays where the fight leaves it.
+        if (creature.staged === true) creature.deferred = undefined;
+        creature.pinned = false;
+        // A drinker or an eater leaves it for the fight.
+        creature.food = "none";
+        delete creature.drinkFacing;
+        const spot = this.clear(creature, stand.x, stand.y)
+          ? stand
+          : { x: motion.anchor.x, y: motion.anchor.y };
+        motion.anchor.x = spot.x;
+        motion.anchor.y = spot.y;
+        motion.goal.x = spot.x;
+        motion.goal.y = spot.y;
+        motion.mode = "travel";
+        creature.fight = {
+          age: 0,
+          lasts,
+          enemy: loser ? enemyOfLosers : enemyOfWinners,
+          loser,
+          offset: (k * 0.37) % 1,
+        };
+      });
+    };
+    stage(won, stands.winners, false);
+    stage(lost, stands.losers, true);
+    return won.length + lost.length;
   }
 
   /** Whether slot `index` holds a creature. */
@@ -835,6 +967,38 @@ export class CreatureLayer {
     const creature = this.creatures[index];
     if (creature === undefined || (creature.staged === true && !staged)) return;
     creature.food = food;
+    if (food !== "water") delete creature.drinkFacing;
+  }
+
+  /** How hungry and thirsty slot `index`'s animal is (needs step 6, `needs.ts`). */
+  /** Slot `index`'s animal is in the sim's group `group` (needs step 6; 0 for none). */
+  setGroup(index: number, group: number): void {
+    const creature = this.creatures[index];
+    if (creature !== undefined) creature.group = group;
+  }
+
+  setStrain(index: number, strain: Strain, staged = false): void {
+    const creature = this.creatures[index];
+    if (creature === undefined || (creature.staged === true && !staged)) return;
+    creature.strain = strain;
+  }
+
+  /**
+   * Where a drinker stands (needs step 6): on the shore of the water nearest to where the
+   * sim has it, facing the water; where the sim has it if no water is drawn near.
+   */
+  private drinkingAt(creature: Creature, x: number, y: number): Point {
+    const sea = this.sea;
+    if (creature.food !== "water" || sea === null || creature.plan.swims) return { x, y };
+    const spot = shoreSpot(
+      x,
+      y,
+      (u, v) => sea(u, v) !== null,
+      (u, v) => this.clear(creature, u, v),
+    );
+    if (spot === null) return { x, y };
+    creature.drinkFacing = spot.heading;
+    return spot;
   }
 
   /**
@@ -1285,11 +1449,50 @@ export class CreatureLayer {
         courted = true;
       }
     }
+    // A fight (needs step 6): blows land with a spark between the sides; at its end the
+    // losers back off from the winners before going where the sim has them.
+    let backOff: Point | null = null;
+    const { fight } = creature;
+    if (fight !== undefined) {
+      fight.age += dtS;
+      const head = creature.joints[0];
+      const blow = blowAt(fight.age, dtS, fight.offset, fight.loser);
+      if (blow.lands && head !== undefined && creature.inView) {
+        this.skirmish((head.x + fight.enemy.x) / 2, (head.y + fight.enemy.y) / 2);
+      }
+      if (fight.age >= fight.lasts) {
+        creature.fight = undefined;
+        ended = true;
+        if (fight.loser && head !== undefined) {
+          const away = Math.atan2(head.y - fight.enemy.y, head.x - fight.enemy.x);
+          backOff = {
+            x: head.x + Math.cos(away) * FIGHT_RETREAT_CELLS,
+            y: head.y + Math.sin(away) * FIGHT_RETREAT_CELLS,
+          };
+        }
+      }
+    }
     const busy =
       creature.hunt !== undefined ||
       creature.held !== undefined ||
       creature.tending !== undefined ||
-      creature.court !== undefined;
+      creature.court !== undefined ||
+      creature.fight !== undefined;
+    if (
+      backOff !== null &&
+      !busy &&
+      motion !== null &&
+      this.clear(creature, backOff.x, backOff.y)
+    ) {
+      // It backs off now; the sim's place (where it flees to) comes with its next message.
+      creature.deferred = undefined;
+      motion.anchor.x = backOff.x;
+      motion.anchor.y = backOff.y;
+      motion.goal.x = backOff.x;
+      motion.goal.y = backOff.y;
+      motion.mode = "travel";
+      return;
+    }
     if (!ended || busy || creature.deferred === undefined) return;
     const { x, y } = creature.deferred;
     creature.deferred = undefined;
@@ -1307,11 +1510,16 @@ export class CreatureLayer {
    * (R5): the head moved for the drawing only, the neck half as far, as eating does.
    */
   private reach(creature: Creature, head: Point, dtS: number): void {
-    const { hunt, tending, court, plan } = creature;
+    const { hunt, tending, court, plan, fight } = creature;
     let dx = 0;
     let dy = 0;
     const mate = court === undefined ? undefined : this.creatures[court.with]?.joints[0];
-    if (hunt?.from != null) {
+    if (fight !== undefined) {
+      // A blow (needs step 6): its head thrust at the other side, as a hunter's at its prey.
+      const { stretch } = blowAt(fight.age, 0, fight.offset, fight.loser);
+      dx = Math.cos(creature.heading) * LUNGE_STRETCH * plan.spacing * stretch;
+      dy = Math.sin(creature.heading) * LUNGE_STRETCH * plan.spacing * stretch;
+    } else if (hunt?.from != null) {
       const { stretch } = lunge(Math.min((hunt.age - hunt.run) / LUNGE_S, 1));
       dx = Math.cos(creature.heading) * LUNGE_STRETCH * plan.spacing * stretch;
       dy = Math.sin(creature.heading) * LUNGE_STRETCH * plan.spacing * stretch;
@@ -1395,7 +1603,8 @@ export class CreatureLayer {
       (creature.hunt !== undefined ||
         creature.held !== undefined ||
         creature.tending !== undefined ||
-        creature.court !== undefined)
+        creature.court !== undefined ||
+        creature.fight !== undefined)
     ) {
       creature.deferred = { x, y };
       return;
@@ -1407,6 +1616,8 @@ export class CreatureLayer {
     }
     const { plan } = creature;
     const walker = { head, heading: creature.heading, pace: plan.pace, length: plan.length };
+    // A drinker goes to the shore of the water drawn by it (needs step 6).
+    ({ x, y } = this.drinkingAt(creature, x, y));
     if (reanchor(motion, walker, x, y)) {
       // Put there, beside the trunk or bush it may be in (R5): the body comes along in a
       // line behind the head.
@@ -1817,6 +2028,7 @@ export class CreatureLayer {
       creature.held === undefined &&
       creature.tending === undefined &&
       creature.court === undefined &&
+      creature.fight === undefined &&
       creature.food === "none" &&
       creature.sleep.share === 0 &&
       creature.drench.age < 0
@@ -2081,6 +2293,9 @@ export class CreatureLayer {
       legSprites: null,
       food: "none",
       bitePhase: 0,
+      strain: NO_STRAIN,
+      group: 0,
+      fleeing: false,
       pen: seed.pen,
       container,
       marker,
@@ -2188,7 +2403,8 @@ export class CreatureLayer {
       head !== undefined &&
       (creature.hunt?.from != null ||
         creature.tending !== undefined ||
-        creature.court !== undefined)
+        creature.court !== undefined ||
+        creature.fight !== undefined)
     ) {
       this.reach(creature, head, dtS);
       return;
@@ -2327,18 +2543,41 @@ export class CreatureLayer {
       creature.waterPace *
       (creature.hunt?.speed ?? 1) *
       (1 - HUDDLE_SLOW * creature.drench.huddle) *
-      (creature.court === undefined ? 1 : COURT_TROT);
+      (creature.court === undefined ? 1 : COURT_TROT) *
+      // Hungry or thirsty it drags along; fleeing a lost fight it hurries, limping (needs
+      // step 6).
+      paceUnder(creature.strain) *
+      (creature.fleeing ? FLEE_HURRY * limpPace(creature.stroke) : 1);
     walker.length = plan.length;
     // A body that turns on the spot lets its head turn as it likes, and comes round after.
     walker.neck = stiff.pivots ? undefined : neckDirection(joints, creature.heading);
     walker.bend = stiff.neck;
     walker.turning = stiff.turning;
     // Eating, it stands where it is and keeps its head down: no stroll, no looking about.
-    if (creature.food !== "none" && motion.mode !== "travel" && creature.hunt === undefined) {
+    // A drinker not yet at the shore walks there first (needs step 6).
+    const { anchor: at } = motion;
+    const toShore = Math.hypot(head.x - at.x, head.y - at.y);
+    if (creature.fight !== undefined) {
+      // In a fight it neither eats nor drinks (`family` turns it to the other side).
+    } else if (
+      creature.food === "water" &&
+      motion.mode !== "travel" &&
+      toShore > DRINK_REACH_SHARE * plan.length + DRINK_REACH
+    ) {
+      motion.mode = "travel";
+      motion.goal.x = at.x;
+      motion.goal.y = at.y;
+    } else if (
+      creature.food !== "none" &&
+      motion.mode !== "travel" &&
+      creature.hunt === undefined
+    ) {
       motion.mode = "pause";
       motion.timer = Math.max(motion.timer, EAT_HOLD_S);
-      motion.look = creature.heading;
-      motion.facing = creature.heading;
+      // A drinker turns to the water (needs step 6).
+      const facing = creature.drinkFacing ?? creature.heading;
+      motion.look = facing;
+      motion.facing = facing;
     }
     this.living = creature;
     const ground = this.livingGround;
@@ -2370,6 +2609,17 @@ export class CreatureLayer {
    */
   private family(creature: Creature, motion: Motion): void {
     motion.following = false;
+    // In a fight (needs step 6): at its place in its side's rank, it faces the other side.
+    const { fight } = creature;
+    if (fight !== undefined) {
+      const head = creature.joints[0];
+      if (motion.mode !== "pause" || head === undefined) return;
+      const toward = Math.atan2(fight.enemy.y - head.y, fight.enemy.x - head.x);
+      motion.look = toward;
+      motion.facing = toward;
+      motion.timer = Math.max(motion.timer, fight.lasts - fight.age);
+      return;
+    }
     const { court } = creature;
     if (court !== undefined) {
       const head = creature.joints[0];
@@ -2451,15 +2701,19 @@ export class CreatureLayer {
     // Shaking off the rain, or hunched in a storm (R5): its joints moved for the drawing
     // only, put back after.
     const moved = this.weathered(creature);
-    const low = 1 - HUDDLE_LOW * creature.drench.huddle;
+    // Thirsty, it holds itself low as it does hunched in a storm (needs step 6).
+    const { strain } = creature;
+    const low = 1 - HUDDLE_LOW * Math.max(creature.drench.huddle, strain.thirst);
     // Basking (R5), it is pressed flat and spread out: wider, its parts further out to its
     // sides, lower toward the ground; drawn back as it was once it is up.
     const flat = creature.basker.share * creature.basker.share * (3 - 2 * creature.basker.share);
-    const widen = flat > 0 || creature.spread;
-    creature.spread = flat > 0;
+    // Hungry, it is drawn thin (needs step 6).
+    const lean = leanUnder(strain);
+    const widen = flat > 0 || lean < 1 || creature.spread;
+    creature.spread = flat > 0 || lean < 1;
     const spreads = 1 + BASK_SPREADS * flat;
     const lowers = 1 - BASK_LOWERS * flat;
-    const widens = 1 + BASK_WIDENS * flat;
+    const widens = (1 + BASK_WIDENS * flat) * lean;
     // The gait moves on first (the parts do not read it, the legs do).
     this.step(creature, dtS);
     creature.unsettled = false;
@@ -2511,7 +2765,7 @@ export class CreatureLayer {
         // Asleep it breathes slower and deeper (R5), on its own clock so that it does not jump.
         const clock = creature.torpid
           ? this.clock / TORPID_BREATH
-          : breathClock(creature.sleep, dtS);
+          : breathClock(creature.sleep, dtS * pantUnder(creature.strain));
         const full = breath(clock, creature.mass, creature.breathOffset);
         const texels = part.shape === "bar" ? WHITE_TEXELS : DISC_SIZE;
         const deeper = BREATH_WIDENS * breathDepth(creature.sleep);
@@ -2541,7 +2795,7 @@ export class CreatureLayer {
    */
   private posedAsBefore(creature: Creature): boolean {
     const { joints } = creature;
-    const size = joints.length * 2 + 7;
+    const size = joints.length * 2 + 9;
     let posed = creature.posed;
     let same = posed !== null && posed.length === size;
     if (posed === null || posed.length !== size) posed = creature.posed = new Float64Array(size);
@@ -2560,6 +2814,8 @@ export class CreatureLayer {
     now[at++] = creature.drench.huddle;
     now[at++] = creature.drench.age;
     now[at++] = tuckOf(creature.sleep);
+    now[at++] = creature.strain.hunger;
+    now[at++] = creature.strain.thirst;
     for (let k = 0; k < size; k++) {
       if (posed[k] !== now[k]) {
         posed[k] = now[k] ?? 0;
@@ -2579,7 +2835,7 @@ export class CreatureLayer {
       if (part.joint === creature.chest && part.layer > LAYER.ground && part.layer <= LAYER.light) {
         const clock = creature.torpid
           ? this.clock / TORPID_BREATH
-          : breathClock(creature.sleep, dtS);
+          : breathClock(creature.sleep, dtS * pantUnder(creature.strain));
         const full = breath(clock, creature.mass, creature.breathOffset);
         const texels = part.shape === "bar" ? WHITE_TEXELS : DISC_SIZE;
         const deeper = BREATH_WIDENS * breathDepth(creature.sleep);
@@ -2596,7 +2852,9 @@ export class CreatureLayer {
   private weathered(creature: Creature): boolean {
     const { joints, plan, drench: state } = creature;
     const shaking = state.age >= 0;
-    if (!shaking && state.huddle <= 0) return false;
+    // Thirsty, it hangs its head as it does hunched in a storm (needs step 6).
+    const hunch = Math.max(state.huddle, THIRST_HUNCH * creature.strain.thirst);
+    if (!shaking && hunch <= 0) return false;
     for (let i = 0; i < joints.length && i < this.heldX.length; i++) {
       const joint = joints[i];
       if (joint === undefined) continue;
@@ -2605,8 +2863,8 @@ export class CreatureLayer {
     }
     const cos = Math.cos(creature.heading);
     const sin = Math.sin(creature.heading);
-    if (state.huddle > 0) {
-      const back = HUDDLE_HEAD * plan.spacing * state.huddle;
+    if (hunch > 0) {
+      const back = HUDDLE_HEAD * plan.spacing * hunch;
       const head = joints[0];
       const neck = joints[1];
       if (head !== undefined) {

@@ -19,7 +19,6 @@ describe("Seasonal Details Mod", () => {
   beforeEach(() => {
     seasonalFlairSystem.reset();
     setSeasonalFlairActive(false);
-    seasonalFlairSystem.setForcedSeason(null);
   });
 
   it("registers metadata correctly", () => {
@@ -43,12 +42,11 @@ describe("Seasonal Details Mod", () => {
   });
 
   it("updates season from clock and adjusts spawn rates", () => {
-    seasonalFlairSystem.setClock("spring", 0.3);
+    seasonalFlairSystem.setClock("spring");
     expect(seasonalFlairSystem.getActiveSeason()).toBe("spring");
-    expect(seasonalFlairSystem.getSeasonProgress()).toBe(0.3);
     expect(seasonalFlairSystem.spawnRate()).toBe(12);
 
-    seasonalFlairSystem.setClock("autumn", 0.7);
+    seasonalFlairSystem.setClock("autumn");
     expect(seasonalFlairSystem.getActiveSeason()).toBe("autumn");
     expect(seasonalFlairSystem.spawnRate()).toBe(20);
   });
@@ -56,12 +54,12 @@ describe("Seasonal Details Mod", () => {
   it("spawns seasonal particles during update when active", () => {
     const mod = new SeasonalFlairMod();
     mod.enable();
-    seasonalFlairSystem.setClock("autumn", 0.5);
+    seasonalFlairSystem.setClock("autumn");
 
     expect(seasonalFlairSystem.getParticles().length).toBe(0);
 
     // Update 1.0 second: should spawn several autumn leaves
-    mod.update(1.0, { season: "autumn", seasonProgress: 0.5 });
+    mod.update(1.0, { season: "autumn" });
     const particles = seasonalFlairSystem.getParticles();
     expect(particles.length).toBeGreaterThan(0);
     expect(particles[0]?.kind).toBe("leaf");
@@ -71,7 +69,7 @@ describe("Seasonal Details Mod", () => {
   it("simulates particle movement and aging", () => {
     const mod = new SeasonalFlairMod();
     mod.enable();
-    seasonalFlairSystem.setClock("spring", 0.5);
+    seasonalFlairSystem.setClock("spring");
 
     seasonalFlairSystem.spawnParticle(512, 300, 1.0, 0.2);
     const initial = seasonalFlairSystem.getParticles()[0];
@@ -85,14 +83,45 @@ describe("Seasonal Details Mod", () => {
     expect(initial.ageS).toBeCloseTo(0.5, 1);
   });
 
-  it("blows some particles in from the upwind side in a strong wind", () => {
+  it("blows some particles in from the left in a strong wind, as the scene's wind does", () => {
+    // `main.ts` gives the wind's strength as `windX`: always positive, so always from the left.
     setSeasonalFlairActive(true);
-    seasonalFlairSystem.setClock("autumn", 0.5);
-    for (let k = 0; k < 100; k++) seasonalFlairSystem.spawnParticle(512, 300, -2, 0.2);
-    const fromRight = seasonalFlairSystem.getParticles().filter((p) => p.x > 512);
-    expect(fromRight.length).toBeGreaterThan(0);
+    seasonalFlairSystem.setClock("autumn");
+    for (let k = 0; k < 100; k++) seasonalFlairSystem.spawnParticle(512, 300, 2, 0.2);
+    const fromLeft = seasonalFlairSystem.getParticles().filter((p) => p.x < 0);
+    expect(fromLeft.length).toBeGreaterThan(0);
     // From the side, they enter in the upper part of the screen
-    for (const p of fromRight) expect(p.y).toBeLessThanOrEqual(300 * 0.6);
+    for (const p of fromLeft) expect(p.y).toBeLessThanOrEqual(300 * 0.6);
+    // And none comes in from the right (a top spawn has y = -10; a side one is lower).
+    expect(seasonalFlairSystem.getParticles().filter((p) => p.x > 512 && p.y >= 0).length).toBe(0);
+  });
+
+  it("(the API also takes a negative wind, which would come in from the right)", () => {
+    setSeasonalFlairActive(true);
+    seasonalFlairSystem.setClock("autumn");
+    for (let k = 0; k < 100; k++) seasonalFlairSystem.spawnParticle(512, 300, -2, 0.2);
+    expect(
+      seasonalFlairSystem.getParticles().filter((p) => p.x > 512 && p.y >= 0).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("says in its description what it draws, and no warmer light", () => {
+    const mod = new SeasonalFlairMod();
+    expect(mod.meta.description).not.toContain("light");
+    expect(mod.meta.description).toContain("frost");
+  });
+
+  it("keeps its particles without making an array each frame, and ends with an empty sky", () => {
+    const mod = new SeasonalFlairMod();
+    mod.init(ctx);
+    mod.enable();
+    for (let k = 0; k < 300; k++) mod.update(0.1, { season: "autumn", light: 1 });
+    const list = seasonalFlairSystem.particles;
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.length).toBeLessThanOrEqual(120);
+    mod.update(0.1, { season: "autumn", light: 1 });
+    expect(seasonalFlairSystem.particles).toBe(list); // the same array, compacted in place
+    for (const p of list) expect(p.ageS).toBeLessThan(p.lifeS);
   });
 
   it("draws its particles on its screen layer while on, and nothing once off", () => {
@@ -103,7 +132,7 @@ describe("Seasonal Details Mod", () => {
     expect(layer?.visible).toBe(false);
 
     mod.enable();
-    mod.update(1.0, { season: "winter", seasonProgress: 0.5, light: 0.1 });
+    mod.update(1.0, { season: "winter", light: 0.1 });
     expect(seasonalFlairSystem.getParticles().length).toBeGreaterThan(0);
     expect(layer?.visible).toBe(true);
     expect(layer?.getLocalBounds().width).toBeGreaterThan(0);

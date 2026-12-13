@@ -17,6 +17,8 @@ import {
 import type { Rgb } from "../atmosphere/light";
 import { paintKeycap, keycapWidth, type KeyGlyph } from "../keybar";
 import { draw, measure, wrap } from "../pixelfont";
+import { conflictText } from "../controls/help";
+import { capOf } from "../controls/registry";
 import type { ModRegistry } from "./registry";
 
 /** Colours matching `keybar.ts` and `card.ts`. */
@@ -64,7 +66,14 @@ export interface MenuEntry {
   author?: string;
   description: string;
   enabled: boolean;
+  /** The keys it declared, as one line (`E Analyst  Z Zoom`). */
+  keys?: string;
+  /** A key it shares with another mod that is on, in words. */
+  conflict?: string;
 }
+
+/** A conflict's line in the description box: the dark ember of a warning. */
+const WARN_INK = 0xa8401c;
 
 export interface MenuLayout {
   picture: Picture;
@@ -72,6 +81,17 @@ export interface MenuLayout {
   rows: { index: number; y0: number; y1: number }[];
   /** The `Esc Close` hint, `x0`–`x1` inclusive, on the hint line. */
   close: { x0: number; x1: number };
+}
+
+/** The width a row's name may take: up to the scroll arrows on the right. */
+const NAME_WIDTH = LIST_RIGHT - 8 - NAME_X;
+
+/** `words`, cut and ended with an ellipsis where it would be wider than `width`. */
+export function fit(words: string, width: number): string {
+  if (measure(words) <= width) return words;
+  let cut = [...words];
+  while (cut.length > 0 && measure(`${cut.join("")}…`) > width) cut = cut.slice(0, -1);
+  return `${cut.join("")}…`;
 }
 
 /** The first row shown so that `selected` stays in view, moved as little as possible. */
@@ -137,7 +157,7 @@ export function paintModMenu(
     fill(BADGE_X + 1, y0 + 2, BADGE_WIDTH - 2, ROW_HEIGHT - 4, entry.enabled ? ON_FILL : OFF_FILL);
     const badge = entry.enabled ? "ON" : "OFF";
     text(badge, BADGE_X + Math.round((BADGE_WIDTH - measure(badge)) / 2), y0 + 2, CARD);
-    text(entry.name, NAME_X, y0 + 2, entry.enabled ? INK : FADED_INK);
+    text(fit(entry.name, NAME_WIDTH), NAME_X, y0 + 2, entry.enabled ? INK : FADED_INK);
     rows.push({ index, y0, y1: y0 + ROW_HEIGHT - 1 });
   });
   // Arrows on the right when the list goes on above or below.
@@ -153,15 +173,26 @@ export function paintModMenu(
   fill(LIST_LEFT, DESCRIPTION_RULE_Y, LIST_RIGHT - LIST_LEFT + 1, 1, CARD_SHADE);
   const chosen = entries[selected];
   if (chosen !== undefined) {
+    // The title line is cut at the card's text width, name first.
     let x = TEXT_LEFT;
-    x += text(chosen.name, x, DESCRIPTION_TOP, INK);
-    x += text(` v${chosen.version}`, x, DESCRIPTION_TOP, FADED_INK);
-    if (chosen.author !== undefined) text(` by ${chosen.author}`, x, DESCRIPTION_TOP, FADED_INK);
-    wrap(chosen.description, TEXT_WIDTH)
-      .slice(0, DESCRIPTION_LINES)
-      .forEach((line, i) => {
-        text(line, TEXT_LEFT, DESCRIPTION_TOP + (i + 1) * DESCRIPTION_LINE + 1, INK);
-      });
+    const room = (): number => TEXT_LEFT + TEXT_WIDTH - x;
+    x += text(fit(chosen.name, room()), x, DESCRIPTION_TOP, INK);
+    x += text(fit(` v${chosen.version}`, room()), x, DESCRIPTION_TOP, FADED_INK);
+    if (chosen.author !== undefined) {
+      text(fit(` by ${chosen.author}`, room()), x, DESCRIPTION_TOP, FADED_INK);
+    }
+    // The last lines of the box: the mod's keys, then a conflict, read from the registry.
+    const extra: { line: string; colour: number }[] = [];
+    if (chosen.keys !== undefined) extra.push({ line: `Keys: ${chosen.keys}`, colour: FADED_INK });
+    if (chosen.conflict !== undefined) extra.push({ line: chosen.conflict, colour: WARN_INK });
+    const lines = wrap(chosen.description, TEXT_WIDTH)
+      .slice(0, DESCRIPTION_LINES - extra.length)
+      .map((line) => ({ line, colour: INK }));
+    for (const { line, colour } of extra)
+      lines.push({ line: wrap(line, TEXT_WIDTH)[0] ?? "", colour });
+    lines.forEach(({ line, colour }, i) => {
+      text(line, TEXT_LEFT, DESCRIPTION_TOP + (i + 1) * DESCRIPTION_LINE + 1, colour);
+    });
   }
 
   const hints: { key: KeyGlyph; label: string }[] = [
@@ -246,20 +277,27 @@ export class ModMenu {
       this.element.style.display = "none";
       return;
     }
-    const entries = this.entries();
-    this.selected = Math.min(Math.max(this.selected, 0), Math.max(0, entries.length - 1));
-    this.offset = scrollOffset(this.selected, this.offset, entries.length);
-    const key = JSON.stringify([entries, this.selected, this.offset, lampKey(lamp)]);
-    if (this.paintedKey !== key) {
-      this.paintedKey = key;
-      this.layout = paintModMenu(entries, this.selected, this.offset);
-      const { picture } = this.layout;
-      lightPicture(picture, lamp);
-      this.element
-        .getContext("2d")
-        ?.putImageData(new ImageData(picture.rgba, picture.width, picture.height), 0, 0);
+    try {
+      const entries = this.entries();
+      this.selected = Math.min(Math.max(this.selected, 0), Math.max(0, entries.length - 1));
+      this.offset = scrollOffset(this.selected, this.offset, entries.length);
+      const key = JSON.stringify([entries, this.selected, this.offset, lampKey(lamp)]);
+      if (this.paintedKey !== key) {
+        this.paintedKey = key;
+        this.layout = paintModMenu(entries, this.selected, this.offset);
+        const { picture } = this.layout;
+        lightPicture(picture, lamp);
+        this.element
+          .getContext("2d")
+          ?.putImageData(new ImageData(picture.rgba, picture.width, picture.height), 0, 0);
+      }
+      this.element.style.display = "block";
+    } catch (error) {
+      // A mod's odd metadata must not stop the frame loop: close the menu instead.
+      console.warn("The mod menu could not be drawn and was closed:", error);
+      this.close();
+      this.element.style.display = "none";
     }
-    this.element.style.display = "block";
   }
 
   /** A key while open: `true` if the menu used it (the menu is modal for its own keys). */
@@ -330,12 +368,26 @@ export class ModMenu {
   }
 
   private entries(): MenuEntry[] {
-    return this.registry.getMods().map((mod) => ({
-      name: mod.meta.name,
-      version: mod.meta.version,
-      ...(mod.meta.author === undefined ? {} : { author: mod.meta.author }),
-      description: mod.meta.description,
-      enabled: this.registry.isModEnabled(mod.meta.id),
-    }));
+    const conflicts = this.registry.commands.conflicts();
+    const nameOf = (source: string): string =>
+      source === "core" ? "the scene" : (this.registry.getMod(source)?.meta.name ?? source);
+    return this.registry.getMods().map((mod) => {
+      const id = mod.meta.id;
+      const commands = this.registry.commandsOf(id);
+      const keys = commands.map((c) => `${capOf(c)} ${c.label}`.trim()).join("  ");
+      const clash = conflicts.find((c) => c.commands.some((command) => command.source === id));
+      // Text a mod declared, or a plain stand-in: a wrong type must not reach the painter.
+      const words = (value: unknown, fallback: string): string =>
+        typeof value === "string" ? value : fallback;
+      return {
+        name: words(mod.meta.name, id),
+        version: words(mod.meta.version, "?"),
+        ...(typeof mod.meta.author === "string" ? { author: mod.meta.author } : {}),
+        description: words(mod.meta.description, ""),
+        enabled: this.registry.isModEnabled(id),
+        ...(keys === "" ? {} : { keys }),
+        ...(clash === undefined ? {} : { conflict: conflictText(clash, nameOf) }),
+      };
+    });
   }
 }

@@ -14,9 +14,11 @@ import argparse
 import asyncio
 import json
 import logging
+import sys
 import threading
 import time
 import urllib.request
+import zlib
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
@@ -28,6 +30,7 @@ from lineage_sim.config import Config, parse_config
 from lineage_sim.state import io
 from lineage_sim.world import World
 
+from lineage_server import games
 from lineage_server.island import Island, new_seed
 from lineage_server.main import (
     DEFAULT_MODS,
@@ -44,7 +47,13 @@ log = logging.getLogger("lineage_desktop")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GAME_DATA = REPO_ROOT / "data" / "game-fast-life"
 DEFAULT_DIST = REPO_ROOT / "renderer" / "dist-kiosk"
+# The evolved 400-year island a new game without needs inherits; when it is not there (data/
+# is not in the repository) the game builds its island from scratch.
+SEED_ISLAND_DIR = REPO_ROOT / "data" / "local-400y"
 WINDOW_TITLE = "Lineage: Terrarium"
+# A new game with the needs on: sim-days its creatures evolve with them before it opens
+# (docs/design/needs.md §18, measured there).
+NEEDS_EVO_DAYS = 570
 
 # The floating miniature (picture-in-picture): a frameless, always-on-top window holding the
 # scene alone, like a browser's video pop-out. It keeps the scene's shape (1024 x 600), opens
@@ -423,17 +432,41 @@ def bootstrap_fast_world(
     years_ahead: int = 400,
     seed: int = 242690,
 ) -> Path:
-    """Create or seed an immediately lush, multi-species continent in ``data_dir``."""
+    """Create or seed an immediately lush, multi-species continent in ``data_dir``.
+
+    With the needs on (``config.needs.enabled``) the 400-year island is not inherited: its
+    creatures evolved without them and have no instinct for water. An island of its own is
+    built instead (400 years of land and plants, then NEEDS_EVO_DAYS of creatures evolving
+    with hunger and thirst; docs/design/needs.md §18), from a seed drawn from the folder's name.
+    """
     store = Store(data_dir)
     store.clean()
     existing = store.load_newest(io.loads)
     if existing is not None:
         return existing.path
 
+    if config.needs.enabled:
+        from deploy.bootstrap_400y import build_future_world
+
+        # Below 2**31, with room for the bootstrap's retries (seed + attempt).
+        own_seed = zlib.crc32(data_dir.name.encode("utf-8")) % (2**31 - 8)
+        log.info(
+            "Evolving an island with the needs for %s (seed %d, %d days of creatures) ...",
+            data_dir,
+            own_seed,
+            NEEDS_EVO_DAYS,
+        )
+        return build_future_world(
+            data_dir,
+            years_ahead=years_ahead,
+            seed=own_seed,
+            needs=config.needs,
+            evo_days=NEEDS_EVO_DAYS,
+        )
+
     log.info("Seeding initial fast-life continent in %s ...", data_dir)
     # Check if a 400-year evolved world already exists in data/local-400y
-    seed_source_dir = REPO_ROOT / "data" / "local-400y"
-    seed_store = Store(seed_source_dir)
+    seed_store = Store(SEED_ISLAND_DIR)
     latest_src = seed_store.load_newest(io.loads)
     if latest_src is not None:
         # Load snapshot and re-save into target data_dir under fast_life configuration
@@ -533,19 +566,17 @@ def start_embedded_server(
     return server, shutdown, thread
 
 
-APP_USER_MODEL_ID = "Federico.Lineage.Terrarium.1"
+APP_USER_MODEL_ID = "Lineage.Terrarium.1"
 
 
 def _set_app_user_model_id() -> None:
     try:
-        import sys
-
         if sys.platform == "win32":
             import ctypes
 
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     except Exception:
-        pass
+        log.debug("could not set the app user model id", exc_info=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -599,6 +630,12 @@ def main(argv: list[str] | None = None) -> None:
     log.info("--- Lineage desktop launcher starting (argv=%s) ---", argv)
     try:
         _run_desktop(args)
+    except SystemExit as stop:
+        # A refusal (no build, game already running) goes to the log too: the launcher starts
+        # this process with its output discarded, so the log is all anyone can read.
+        if stop.code not in (None, 0):
+            log.error("Lineage desktop launcher stopped: %s", stop.code)
+        raise
     except Exception:
         log.exception("Fatal crash in Lineage desktop launcher")
         raise
@@ -608,6 +645,17 @@ def _run_desktop(args: argparse.Namespace) -> None:
     if not (args.dist / "index.html").is_file():
         raise SystemExit(f"Missing renderer build at {args.dist} (run npm run build:kiosk)")
 
+    # One process per game: two islands on one folder would save over each other.
+    lock = games.GameLock(args.data)
+    if not lock.acquire():
+        raise SystemExit(f"{args.data} is already being played (look in the system tray)")
+    try:
+        _play(args)
+    finally:
+        lock.release()
+
+
+def _play(args: argparse.Namespace) -> None:
     config = parse_config(args.config.read_text(encoding="utf-8"))
     if args.day_minutes is not None:
         config = with_day_length(config, args.day_minutes, args.time_scale)

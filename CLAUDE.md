@@ -51,9 +51,13 @@ sync when behaviour changes.
 lineage/
 ├── CLAUDE.md                 # this file
 ├── README.md
+├── LICENSE, NOTICE           # Apache 2.0; the NOTICE credits upstream and says this is a modified fork
 ├── docs/
 │   ├── design/               # spec: concept, creatures, plants, terrain, chronicle, presence
 │   ├── decisions/            # ADRs: NNNN-short-title.md (context, decision, consequences)
+│   ├── README.md             # the map of the documentation, and the branch rules
+│   ├── desktop.md            # the desktop edition: launcher, games, needs, the app
+│   ├── mods.md               # the built-in mods (table generated from builtin-manifest.json)
 │   ├── milestones.md         # status table mirrored from section 8 of this file; handoff notes
 │   └── m11-plan.md           # how M11 will tune the island (evidence from M5 onward)
 ├── sim/                      # Python package `lineage_sim` — the world. Pure. No I/O.
@@ -78,7 +82,8 @@ lineage/
 │   │       ├── schema.py     # versioned, serialisable state
 │   │       ├── io.py         # save/load (compressed), atomic writes handled by caller
 │   │       └── migrations/   # vN_to_vN+1.py, one file per bump, never edited after release
-│   ├── config/default.toml   # every tunable lives here, documented inline
+│   ├── config/default.toml   # every tunable lives here, documented inline; terrarium.toml and
+│   │                         #   fast_life.toml are whole copies with a few changes (terrarium.toml's header lists them)
 │   └── tests/                # fauna_site.py: hand-built site shared by fauna scenario tests
 ├── tools/                    # dev-only CLIs (not deployed)
 │   ├── fastforward.py        # run N sim-years headless for M seeds → runs/<id>/
@@ -140,7 +145,8 @@ lineage/
 │                             #   settings.py (S1); later api.py, notify.py, journal.py;
 │                             #   protocol/ (schema.json: the wire format; encode.py);
 │                             #   desktop.py (the desktop app), launcher.py and
-│                             #   assets/launcher.html (its launcher: world, pace, mods)
+│                             #   assets/launcher.html (its launcher: games, pace, mods), games.py
+│                             #   (a game = a world's folder + profile.json + prefs.json)
 ├── device/                   # Python package `lineage_device` — the ONLY code touching GPIO
 │   └── lineage_device/       # interface.py (what the server gets, S1), fake.py (S1's minimal
 │                             #   fake; S2 completes it), presence.py, button.py, led.py,
@@ -152,12 +158,14 @@ lineage/
 │                             #   and s1-board.sh: S1's board session), setup.sh,
 │                             #   kiosk, backups, tailscale; terrarium-kiosk.sh and the
 │                             #   lineage-terrarium-* units: the screensaver on any Linux
-│                             #   machine (ADR 0025)
+│                             #   machine (ADR 0025); legacy/: the first machine's own units,
+│                             #   scripts and config, kept until it is moved over
 ├── mockups/                  # HTML mockups and enclosure concepts (reference only)
 ├── reports/                  # committed milestone reports (HTML + metrics.json), see §7
 ├── runs/                     # gitignored raw fast-forward output
 ├── hardware/                 # LATER: bom/, electrical/, cad/ (see §10)
-└── .github/workflows/        # ci.yml (fast), nightly.yml (long runs), journal.yml
+└── .github/workflows/        # ci.yml (fast), nightly.yml (long runs, on demand: see §5);
+                              #   journal.yml comes with S5
 ```
 
 Do not create directories outside this layout without updating this file.
@@ -209,17 +217,21 @@ Do not create directories outside this layout without updating this file.
   - `uv sync` — install the workspace (Python 3.11, all members, dev tools)
   - `uv run ruff check . && uv run ruff format --check . && uv run pyright` — lint/format/types
   - `uv run pytest -m "not slow"` — fast suite (CI on every push)
-  - `uv run pytest -m slow` — long statistical tests (nightly)
-  - `uv run pytest -m criteria` — M11's nightly check: the tuned island, 3 years × 20
+  - `uv run pytest -m slow` — long statistical tests (on demand: in this fork
+    `nightly.yml` runs only from the Actions tab, because the slow suite ran past GitHub's
+    6-hour limit and failed every night)
+  - `uv run pytest -m criteria` — M11's check: the tuned island, 3 years × 20
     seeds, judged on every criterion at once (`tools/tests/test_m11_criteria.py`; its own
-    nightly job; about 8 minutes on 20 cores)
+    job in `nightly.yml`, on demand too; about 8 minutes on 20 cores)
   - `uv run python -m tools.fastforward --years 3 --seeds 20 --out runs/<id>`
     (`--save-days 30` for long statistical runs; `--power-cut-day N` to test resume;
     `--set fauna.learning=false` to change one config key for an ablation;
     `--fork-days 60 --fork-length 28` to fork every 60 days with learning on and off, M5;
     `--schedule office` to play the owner's presence: `always`, `office`, `office-august`,
     `conference`, M8; worlds that end go to `runs/<id>/archives/<seed>/`, M10;
-    `--press-every-days 7` presses the god-power button weekly at the desk, M11)
+    `--press-every-days 7` presses the god-power button weekly at the desk, M11;
+    `--drought-day 600 --drought-days 30` stages a drought and measures how far each species
+    moves over it, `--drought-control` the same window without one, needs N6)
   - `uv run python -m tools.report <milestone> --runs runs/<id>`
     (`--baseline runs/<id>` for ablation reports, M5: the run with the mechanism off;
     M8 takes the office run and `--baseline` once per other schedule; M11 takes the tuned
@@ -255,9 +267,17 @@ Do not create directories outside this layout without updating this file.
     `sim/config/terrarium.toml` (the real solar cycle) and Chromium in kiosk mode
     (`docs/terrarium-kiosk.md`, ADR 0025); `Lineage-Terrarium.cmd` opens the desktop app on
     Windows
-  - `uv run python -m lineage_server.launcher [--browser]` — the desktop app's launcher: a
-    world under `data/`, the pace (fast-life x90 or real time x1), the user mods of `mods/`
-    on or off, then Launch; a pywebview window, or the browser without pywebview
+  - `uv run python -m lineage_server.launcher [--browser]` — the desktop app's launcher: the
+    games (a folder of `data/`: its world, and in `profile.json` its pace, window and the
+    built-in mods that start on, its own `prefs.json` passed to the app as `--prefs`), New,
+    Copy, Delete (to `data/_trash/`, never erased), Continue (the last played) or Launch;
+    a game's `needs` (the Life panel, ticked for a new game; `terrain_cost` in the file only)
+    launches it with `config.toml` in its folder, written anew each time: the mode's config
+    with `default.toml`'s `[needs]` on; a new game with needs evolves an island of its own
+    first (3 to 6 minutes, the launcher waits; `docs/design/needs.md` §18); the
+    user mods of `mods/` stay on or off for every game; a pywebview window, or the browser
+    without pywebview (the built-in mods it can list are `renderer/src/mods/builtin-manifest.json`,
+    kept equal to the mods by `tests/mods/manifest.test.ts`)
     (`Lineage-Launcher.cmd` on Windows, `deploy/terrarium-launcher.sh` on Linux)
   - `deploy/s1-board.sh setup|start|status|stop lineage@<board>` — the server and the kiosk
     on the board (procedure in `deploy/README.md`), then `uv run python -m

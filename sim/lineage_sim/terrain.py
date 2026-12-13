@@ -27,8 +27,9 @@ import numpy as np
 from numpy.random import PCG64, Generator
 from numpy.typing import NDArray
 
+from lineage_sim import water
 from lineage_sim.clock import MS_PER_SECOND, SECONDS_PER_YEAR
-from lineage_sim.config import TerrainConfig
+from lineage_sim.config import NeedsConfig, TerrainConfig
 from lineage_sim.events import (
     CraterFormed,
     EarthquakeStruck,
@@ -511,8 +512,21 @@ def landmass_changes(
 class Terrain:
     """The terrain subsystem. Read its grids through the properties; never mutate them."""
 
-    def __init__(self, cfg: TerrainConfig) -> None:
+    def __init__(self, cfg: TerrainConfig, needs: NeedsConfig | None = None) -> None:
         self._cfg = cfg
+        self._needs = needs
+        # Lakes and springs (ADR 0026), derived from the height on request; None = stale.
+        self._water: tuple[Mask, NDArray[np.int64]] | None = None
+        # Height change per cell (phase 9), derived from the height on request.
+        self._slope: Grid | None = None
+        # The nearest fresh water of every cell (`nearest_water`), for the water it was read
+        # from: (that water, out to how many cells, rows, columns).
+        self._reach: tuple[object, int, NDArray[np.int32], NDArray[np.int32]] | None = None
+        # Drought (needs step 5): hours without rain (less what rain gave back), and the depth
+        # of water the lakes have lost to it, read on the last terrain tick. Saved only with
+        # the needs on.
+        self._dry_h = 0.0
+        self._dry_depth = 0.0
         self._geo = geometry(cfg)
         shape = (cfg.grid_height, cfg.grid_width)
         self._height: Grid = np.zeros(shape, dtype=_F)
@@ -570,6 +584,93 @@ class Terrain:
         """Rows of (x, y, vx, vy, radius, rate per year, remaining years)."""
         return self._hotspots
 
+    @property
+    def slope(self) -> Grid:
+        """Height change per cell, the length of the height's gradient (needs, phase 9)."""
+        slope = self._slope
+        if slope is None:
+            rows, columns = np.gradient(self._height.astype(np.float32))
+            slope = self._slope = np.hypot(rows, columns).astype(_F)
+        return slope
+
+    @property
+    def lakes(self) -> Mask:
+        """Land under a lake (needs, ADR 0026); none while the needs are off."""
+        return self._fresh_water()[0]
+
+    @property
+    def springs(self) -> NDArray[np.int64]:
+        """Rows of (row, column) of the springs; none while the needs are off."""
+        return self._fresh_water()[1]
+
+    def _fresh_water(self) -> tuple[Mask, NDArray[np.int64]]:
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return np.zeros(self._height.shape, dtype=bool), np.zeros((0, 2), dtype=np.int64)
+        if self._water is None:
+            # A drought takes the shallows: only water deeper than what it took stands.
+            depth = needs.lake_min_depth + self._dry_depth
+            lake = water.lakes(self._height, self._sea_level, depth, needs.lake_min_cells)
+            spring = water.springs(
+                self._height,
+                self._sea_level,
+                self._roughness,
+                lake,
+                needs.spring_low,
+                needs.spring_high,
+                needs.spring_spacing_cells,
+            )
+            self._water = (lake, spring)
+        return self._water
+
+    @property
+    def fresh_water(self) -> Mask:
+        """Cells creatures drink from: lakes and springs (none while the needs are off)."""
+        lake, spring = self._fresh_water()
+        sources = lake.copy()
+        sources[spring[:, 0], spring[:, 1]] = True
+        return sources
+
+    def nearest_water(self, max_cells: int) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+        """(row, column) of the nearest fresh water within ``max_cells`` of every cell, -1
+        where there is none; read once each time the water changes (a terrain tick)."""
+        water_now = self._fresh_water()
+        reach = self._reach
+        if reach is None or reach[0] is not water_now or reach[1] != max_cells:
+            rows, columns = water.nearest_source(self.fresh_water, max_cells)
+            reach = (water_now, max_cells, rows, columns)
+            self._reach = reach
+        return reach[2], reach[3]
+
+    @property
+    def dry_days(self) -> float:
+        """Days without rain the lakes feel (less what rain gave back); 0 with the needs off."""
+        return self._dry_h / 24.0
+
+    @property
+    def dry_depth(self) -> float:
+        """Depth of water (height units) the lakes have lost to drought, as of the last
+        terrain tick; 0 with the needs off."""
+        return self._dry_depth
+
+    def note_weather(self, raining: bool, hours: float) -> None:
+        """Hook for the weather (needs step 5): ``hours`` passed with or without rain."""
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return
+        if raining:
+            self._dry_h = max(0.0, self._dry_h - needs.lake_refill_per_rain_hour * hours)
+        else:
+            self._dry_h += hours
+
+    def _read_drought(self) -> None:
+        """The lakes' loss to drought, read once a terrain tick from the dry hours."""
+        needs = self._needs
+        if needs is None or not needs.enabled:
+            return
+        dry = max(0.0, self._dry_h / 24.0 - needs.lake_dry_after_days)
+        self._dry_depth = min(needs.lake_dry_max, needs.lake_dry_rate * dry)
+
     def adjust_fertility(self, change: Grid) -> None:
         """Hook for flora: add ``change`` to the fertility grid (soil building, fire)."""
         self._fertility = np.clip(self._fertility + change, 0.0, 1.0).astype(_F)
@@ -586,6 +687,8 @@ class Terrain:
         self._height, self._fertility = apply_crater(
             self._cfg, self._geo, self._height, self._fertility, x, y, radius, depth
         )
+        self._water = None
+        self._slope = None
         outputs: list[OutputEvent] = [CraterFormed(t_ms, x, y, radius, depth)]
         return outputs + self._relabel(t_ms)
 
@@ -633,6 +736,9 @@ class Terrain:
         fertility = leach(cfg, fertility, ~underwater, self._cover, dt_years)
 
         self._height, self._fertility = height, fertility
+        self._water = None
+        self._slope = None
+        self._read_drought()
         outputs += self._relabel(ctx.t_ms)
         return outputs
 
@@ -640,7 +746,7 @@ class Terrain:
         return []
 
     def get_state(self) -> Tree:
-        return {
+        state: Tree = {
             "height": self._height.copy(),
             "fertility": self._fertility.copy(),
             "hotspots": self._hotspots.copy(),
@@ -649,6 +755,11 @@ class Terrain:
             "continent_seeds": list(self._continent_seeds),
             "roughness_seed": self._roughness_seed,
         }
+        if self._needs is not None and self._needs.enabled:
+            # Drought (needs step 5): only with the needs on, so a world without is unchanged.
+            state["dry_h"] = self._dry_h
+            state["dry_depth"] = self._dry_depth
+        return state
 
     def set_state(self, tree: Tree) -> None:
         shape = (self._cfg.grid_height, self._cfg.grid_width)
@@ -664,6 +775,9 @@ class Terrain:
         seeds = cast(list[int], tree["continent_seeds"])
         self._continent_seeds = (int(seeds[0]), int(seeds[1]), int(seeds[2]))
         self._roughness_seed = int(tree["roughness_seed"])
+        # A save without them (needs off, or before step 5): no drought.
+        self._dry_h = float(tree.get("dry_h", 0.0))
+        self._dry_depth = float(tree.get("dry_depth", 0.0))
         self._refresh()
 
     # -- internals --
@@ -671,6 +785,8 @@ class Terrain:
     def _refresh(self) -> None:
         """Rebuild everything derived from the persisted fields."""
         cfg = self._cfg
+        self._water = None
+        self._slope = None
         self._continents = continent_fields(cfg, self._continent_seeds)
         self._roughness = wave_noise(
             Generator(PCG64(self._roughness_seed)),

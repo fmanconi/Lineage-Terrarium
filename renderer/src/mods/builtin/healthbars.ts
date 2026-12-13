@@ -1,23 +1,25 @@
 /**
  * Health & Stats Bars mod (ADR 0024): a small pixel-art multi-bar HUD over animals.
  *
- * In addition to the classic energy bar (Fame/Sazietà), this mod renders a 4-tier
- * compact pixel-art telemetry bar covering:
- *   1. Salute / Integrità (Rosso #d8483c): 100% nominale, recupero nel tempo a riposo.
- *   2. Energia / Vigore (Verde #6cc04a / Giallo #e8b04a): stamina a breve termine (consumata da corsa e scatti).
- *   3. Fame / Sazietà (Ambra #e07a30): riserva calorica del sim (0–15 sedicesimi).
- *   4. Sete / Idratazione (Blu #3888d8): dipendente da vicinanza a coste, fiumi e pioggia.
+ * In the local view each animal gets four stacked bars; in the middle view one (hunger).
+ * Only the hunger bar is data: it is the energy the simulation sends (0–15 sixteenths).
+ * The other three are drawn here from what the animal does, they are not simulated:
+ *   1. Health (red): falls while the animal fights, mends at rest.
+ *   2. Stamina (green, amber when low): falls while it runs, comes back when it stops.
+ *   3. Hunger (amber): the simulation's energy.
+ *   4. Thirst (blue): falls with time, refilled by rain. It never decides whether a bar shows.
  *
- * Display Modes (toggled with [H] or via options):
- *   - "smart" (default): visible when any stat is critical (< 30%) or during fights/hunts.
- *   - "always": continuously rendered above all animals in middle/local views.
- *   - "focused": rendered only above the creature followed by the camera.
+ * Display modes (toggled with [H] or via options):
+ *   - "smart" (default): a bar shows on an animal that is hungry, hurt or worn out, or that
+ *     fought a moment ago.
+ *   - "always": every animal in the middle and local views.
+ *   - "focused": only the animal the camera follows.
  *
- * Renderer-only: reads the stream, zero sim/ save alterations.
+ * Renderer-only: zero sim/ save alterations.
  */
 import { Container, Graphics } from "pixi.js";
 import { TILES } from "../../landscape";
-import type { Mod, ModLayers, ModMetadata } from "../types";
+import type { Mod, ModCommand, ModLayers, ModMetadata } from "../types";
 
 /** Sixteenths of a full reserve below which the bar shows (under a third: 0–4). */
 export const SHOW_BELOW = 5;
@@ -27,6 +29,11 @@ export const CRITICAL_AT = 2;
 export const ENERGY_STEPS = 16;
 /** Seconds a fighter's bar stays up after the fight. */
 export const LINGER_S = 3;
+/** Cells a second above which an animal counts as running (it wears out its stamina). */
+export const RUN_SPEED = 1.5;
+/** Thirst lost a second, and gained a second under full rain. */
+export const THIRST_DECAY_PER_S = 0.01;
+export const THIRST_RAIN_PER_S = 0.1;
 
 export const BAR_COLOURS = {
   outline: 0x1a1020,
@@ -90,9 +97,18 @@ export class HealthBarsMod implements Mod {
     name: "Health & Stats Bars",
     version: "2.0.0",
     description:
-      "Telemetry bars (Health, Stamina, Hunger, Thirst) in smart, always, or focused mode. Toggle mode with [H].",
+      "Bars over the animals (hunger, health, stamina, thirst) in smart, always or focused mode, with [H]. Hunger is the simulation's energy; the others are drawn from what the animal does, not simulated.",
     defaultEnabled: true,
   };
+  readonly commands: readonly ModCommand[] = [
+    {
+      name: "mode",
+      keys: ["h"],
+      label: "Bars",
+      help: "Health bars: smart, always or focused",
+      context: "scene",
+    },
+  ];
 
   /** Over the scene, in cells. */
   private readonly over = new Container();
@@ -106,6 +122,8 @@ export class HealthBarsMod implements Mod {
   /** Dynamic tracked stats by animal id. */
   private readonly animalStats = new Map<number, AnimalStats>();
   private readonly prevPositions = new Map<number, { x: number; y: number }>();
+  /** Whether the bars hold a drawing, so that an empty frame need not clear it again. */
+  private drawn = false;
 
   constructor() {
     this.over.addChild(this.bars);
@@ -124,6 +142,7 @@ export class HealthBarsMod implements Mod {
     this.enabled = false;
     this.over.visible = false;
     this.bars.clear();
+    this.drawn = false;
     this.lingering.clear();
     this.animalStats.clear();
     this.prevPositions.clear();
@@ -131,6 +150,16 @@ export class HealthBarsMod implements Mod {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /** How many animals' stats are kept (for tests). */
+  get trackedCount(): number {
+    return this.animalStats.size;
+  }
+
+  /** The stats kept for an animal (for tests). */
+  statsOf(id: number): Readonly<AnimalStats> | undefined {
+    return this.animalStats.get(id);
   }
 
   getMode(): StatsDisplayMode {
@@ -164,6 +193,7 @@ export class HealthBarsMod implements Mod {
     x: number,
     y: number,
     dtS: number,
+    rain: number,
   ): AnimalStats {
     let stats = this.animalStats.get(id);
     if (!stats) {
@@ -193,14 +223,18 @@ export class HealthBarsMod implements Mod {
     const dist = prevPos ? Math.hypot(x - prevPos.x, y - prevPos.y) : 0;
     this.prevPositions.set(id, { x, y });
 
-    if (dist > 0.05 || fighting) {
+    // Cells a second, so that the frame rate does not decide who is running.
+    if ((dtS > 0 && dist / dtS > RUN_SPEED) || fighting) {
       stats.stamina = Math.max(0.15, stats.stamina - 0.25 * dtS);
     } else {
       stats.stamina = Math.min(1.0, stats.stamina + 0.3 * dtS);
     }
 
-    // Thirst: slow natural decay
-    stats.thirst = Math.max(0.1, stats.thirst - 0.01 * dtS);
+    // Thirst: a slow decay, refilled by rain
+    stats.thirst = Math.min(
+      1.0,
+      Math.max(0.1, stats.thirst - THIRST_DECAY_PER_S * dtS + THIRST_RAIN_PER_S * rain * dtS),
+    );
 
     return stats;
   }
@@ -209,7 +243,8 @@ export class HealthBarsMod implements Mod {
     if (!this.enabled) return;
     this.clockS += dtS;
     const g = this.bars;
-    g.clear();
+    if (this.drawn) g.clear();
+    this.drawn = false;
     const view = options.view;
     if ((view !== "middle" && view !== "local") || !Array.isArray(options.animals)) {
       this.over.visible = false;
@@ -217,8 +252,11 @@ export class HealthBarsMod implements Mod {
     }
     this.over.visible = true;
     const size = BAR[view];
+    // The view's own art pixel, not `options.tile`: the bars are art, magnified with the
+    // animals by Close Zoom, so they keep their size next to them.
     const tile = TILES[view];
     const px = 1 / tile; // one art pixel, in cells
+    const rain = typeof options.rain === "number" ? options.rain : 0;
     const pulse = 0.75 + 0.25 * Math.sin(this.clockS * Math.PI * 2);
 
     for (const [id, left] of this.lingering) {
@@ -248,7 +286,7 @@ export class HealthBarsMod implements Mod {
 
       const stats =
         id !== -1
-          ? this.getOrUpdateStats(id, animal.energy, fought, animal.x, animal.y, dtS)
+          ? this.getOrUpdateStats(id, animal.energy, fought, animal.x, animal.y, dtS, rain)
           : {
               health: animal.health ?? 1.0,
               stamina: animal.stamina ?? 1.0,
@@ -264,8 +302,7 @@ export class HealthBarsMod implements Mod {
           (animal.energy !== undefined && animal.energy < SHOW_BELOW) ||
           stats.health < 0.35 ||
           stats.stamina < 0.25 ||
-          stats.hunger < 0.3 ||
-          stats.thirst < 0.3;
+          stats.hunger < 0.3;
         if (!isCritical && !fought) continue;
       }
 
@@ -276,6 +313,7 @@ export class HealthBarsMod implements Mod {
       const width = size.width * px;
       const barH = size.height * px;
       const gap = size.gap * px;
+      this.drawn = true;
 
       if (view === "local" && id !== -1) {
         // Draw 4 distinct stacked bars in local view
@@ -287,7 +325,7 @@ export class HealthBarsMod implements Mod {
             false,
           ],
           [stats.hunger, STATS_COLOURS.hunger, stats.hunger < 0.25],
-          [stats.thirst, STATS_COLOURS.thirst, stats.thirst < 0.25],
+          [stats.thirst, STATS_COLOURS.thirst, false],
         ];
 
         const totalStackH = 4 * barH + 3 * gap;
@@ -306,7 +344,8 @@ export class HealthBarsMod implements Mod {
       } else {
         // Middle view or legacy single bar fallback
         const effectiveFill = legacyBar?.fill ?? stats.hunger;
-        const effectiveCol = legacyBar?.colour ?? (stats.health < 0.3 ? STATS_COLOURS.health : STATS_COLOURS.hunger);
+        const effectiveCol =
+          legacyBar?.colour ?? (stats.health < 0.3 ? STATS_COLOURS.health : STATS_COLOURS.hunger);
         const top = (Math.round(animal.y * tile) - size.lift) * px;
         const filled = Math.max(1, Math.round(size.width * effectiveFill)) * px;
 
@@ -318,5 +357,18 @@ export class HealthBarsMod implements Mod {
         });
       }
     }
+    this.forgetGone(options.animals as Animal[]);
+  }
+
+  /** Drop what is kept of the animals no longer in the herd (the ids only ever grow). */
+  private forgetGone(animals: readonly { id?: number }[]): void {
+    if (this.animalStats.size <= animals.length && this.prevPositions.size <= animals.length) {
+      return;
+    }
+    const present = new Set<number>();
+    for (const animal of animals) if (animal.id !== undefined) present.add(animal.id);
+    for (const id of this.animalStats.keys()) if (!present.has(id)) this.animalStats.delete(id);
+    for (const id of this.prevPositions.keys()) if (!present.has(id)) this.prevPositions.delete(id);
+    for (const id of this.lingering.keys()) if (!present.has(id)) this.lingering.delete(id);
   }
 }

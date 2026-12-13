@@ -71,4 +71,10 @@ export interface Land extends LandPalette {
   scorch?: Uint8Array;
   /** Algae on the shallow sea per cell, as biomass × 255 (M11: at most about 100). */
   algae?: Uint8Array;
+  /**
+   * Fresh water (needs, ADR 0026): 1 on a lake or spring cell. Those cells, and the ground
+   * round them, are already lowered in `heights` and covered in water in `cover`, so the
+   * painters draw them as the sea (`lakes.ts`). Absent in worlds without the needs.
+   */
+  freshWater?: Uint8Array;
 }

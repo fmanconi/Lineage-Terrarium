@@ -14,7 +14,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/Lineage-Smerdino/.venv/bin/python -m lineage_server.main \
     --data %h/lineage-data \
     --dist %h/Lineage-Smerdino/renderer/dist-kiosk \
-    --config %h/Lineage-Smerdino/sim/config/smerdino.toml \
+    --config %h/Lineage-Smerdino/deploy/legacy/smerdino.toml \
     --settings %h/Lineage-Smerdino/server/config/server.toml \
     --solar \
     --headless

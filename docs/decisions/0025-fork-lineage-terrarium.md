@@ -11,9 +11,8 @@ biological screensaver for one Linux mini-PC at home (the real solar cycle, head
 Chromium kiosk), then grew a standalone desktop app (fast-life mode, PiP, fullscreen,
 snapshots), the Naturalist's Field Guide and a client-side mod framework (ADR 0024).
 
-On 2026-11-08 the upstream author agreed to an independent fork: *"Comunque ti direi, fai
-un fork della repo e te la tieni così"* ("go ahead and fork the repo and keep it like
-this"). The adaptation was named after the one machine it ran on, a name that says nothing
+On 2026-11-08 the upstream author agreed to an independent fork, to be kept as it is.
+The adaptation was named after the one machine it ran on, a name that says nothing
 to anyone else who would run the project.
 
 ## Decision
@@ -36,7 +35,7 @@ to anyone else who would run the project.
    `deploy/terrarium-update.sh`, the `deploy/lineage-terrarium-*` units and
    `sim/config/terrarium.toml` run Lineage: Terrarium as a 24/7 screensaver on any
    Debian/Ubuntu/Raspberry Pi mini-PC (`docs/terrarium-kiosk.md`). The first machine's own
-   units and config stay in the repository only until it is moved over to these.
+   units, scripts and config stay in `deploy/legacy/` only until it is moved over to these.
 6. **Modularity.** New client features go in as mods (ADR 0024); the simulation stays pure
    and deterministic (CLAUDE.md §4.1–4.2). The desktop app and the kiosk are both supported.
 7. **What is published.** Working notes between the people and agents on the project

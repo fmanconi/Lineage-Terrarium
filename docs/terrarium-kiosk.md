@@ -135,8 +135,18 @@ installed for mDNS) and the Windows viewer finds it by itself:
 
 ```powershell
 .\deploy\windows-sync.ps1            # tries terrarium.local, then terrarium
-.\deploy\windows-sync.ps1 -ServerHost 192.168.1.50 -Fullscreen
+.\deploy\windows-sync.ps1 -ServerHost <server-address> -Fullscreen
 ```
+
+**Who can reach it.** The port has no password: anyone on your LAN (or your tailnet) can
+read `/status`, the stream and your mods' files at `/user-mods/`, and can press the god
+power (`POST /god-power`, which spends the week's cooldown). A web page open in a browser
+on any of those machines cannot press it for you: the server refuses a POST whose `Origin`
+is a site outside your network (403, `bad_origin`); `curl` and the kiosk's own page are
+let through. Do not forward the port to the internet. To keep the server to the machine
+itself, set `host = "127.0.0.1"` in `server/config/server.toml` (and then only the kiosk on
+the machine sees it). The desktop app (`lineage_server.desktop`) already listens on the
+loopback only.
 
 ## 9. Update
 
@@ -151,6 +161,14 @@ systemctl --user restart lineage-terrarium-server.service lineage-terrarium-kios
 Or let the machine do it: `deploy/terrarium-update.sh` looks for new commits every two
 minutes and, when there are, pulls them, rebuilds what changed and restarts the server and
 the kiosk.
+
+**This is optional, and it has a price.** The updater runs whatever `origin/main` holds,
+within two minutes of each push: `uv sync`, `npm run build:kiosk` (so the repository's npm
+scripts and dependencies too) and the new Python code of the server, all with your user's
+rights. Whoever can push to that branch, or takes over the account that can, runs code on
+every machine that installed the timer. Install it only on a machine you accept that for,
+and only from a repository you trust (your own fork, for one). The manual update above
+has no such effect: you read what you pull.
 
 ```bash
 cp deploy/lineage-terrarium-autoupdate.{service,timer} ~/.config/systemd/user/

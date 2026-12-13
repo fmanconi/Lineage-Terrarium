@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# deploy/smerdino-update.sh — Aggiornamento rapido o automatico per Smerdino
+# deploy/legacy/smerdino-update.sh — Aggiornamento rapido o automatico per Smerdino
 # ==============================================================================
 # Esegue il pull degli aggiornamenti da GitHub.
 # Se ci sono modifiche:
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 cd "$REPO_DIR"
 
