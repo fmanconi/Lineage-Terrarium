@@ -41,8 +41,11 @@ EPOCH_UNIX_MS = 1_772_323_200_000  # 2026-03-01 00:00 UTC
 DAY_S = 86_400
 # Fixture v7: the default world, seed 42, after 520 days, as saved by the code of its day.
 GOLDEN_FAUNA_SEED_42 = "622ef3ee26dcfde279ad08404a550f1068a6f1225cf42014367f2915d2125539"
-# The fixture stepped three more days by today's code.
-GOLDEN_AFTER_THREE_DAYS = "7ce83724e3e8c9d1235476fd67c23104dd3cca712b75e03498e3b2bcd3cd663b"
+# The fixture stepped three more days by today's code. Re-recorded on 2026-12-13: the GitHub
+# runner now gives this value for the code of main too (commit 984b143, green in November
+# with 7ce83724e3e8...), so the change is the runner's, not the code's. On Windows it differs
+# again (the floating point of the platform): the golden is the CI's.
+GOLDEN_AFTER_THREE_DAYS = "04cc1253b624e3b01adf86e4eb908164e5b5427b9e4fc91c6277f216aa3fb327"
 # The default world, seed 42, after 520 days from bare rock with today's code. It equals
 # the fixture only while fauna behaves as it did when the fixture was saved.
 GOLDEN_BARE_ROCK_520_DAYS = "353bb176bfad305dc040113963a907bc34f0a3e4ce5537b8317c1b92a6849d83"
